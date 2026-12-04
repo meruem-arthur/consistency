@@ -1,1 +1,1 @@
-{"cleanUrls": true, "functions": {"app/main.py": {"maxDuration": 30}}}
+{"cleanUrls": true, "functions": {"index.py": {"maxDuration": 30}}}

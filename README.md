@@ -13,7 +13,7 @@ Live mode refuses to start unless JWT_SECRET, ADMIN_PASSWORD, PAYSTACK_SECRET_KE
 ## Local
     python -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
     pytest
-    npm install && npx vercel dev      # or: uvicorn app.main:app --reload (serves API only)
+    npm install && npx vercel dev      # or: uvicorn index:app --reload (serves API only)
 
 ## How payment works
 Customer picks package + network + number > backend calls Paystack Charge API > customer approves on phone >

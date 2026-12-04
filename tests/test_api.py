@@ -3,10 +3,10 @@ os.environ["DATABASE_URL"] = "sqlite:///./test.db"
 if os.path.exists("test.db"): os.remove("test.db")
 import pytest
 from fastapi.testclient import TestClient
-from app.main import app
-from app import services as S, mikrotik
-from app.core import SessionLocal, utcnow
-from app.models import Voucher
+from consistency.main import app
+from consistency import services as S, mikrotik
+from consistency.core import SessionLocal, utcnow
+from consistency.models import Voucher
 from datetime import timedelta
 
 @pytest.fixture(scope="module")
