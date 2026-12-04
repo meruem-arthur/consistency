@@ -95,6 +95,8 @@ def test_momo_network_detection():
 
 def test_db_url_cleaner():
     from consistency.core import clean_db_url
-    good = "postgresql://u:p@ep-x-pooler.neon.tech/db?sslmode=require"
-    assert clean_db_url(f"psql '{good}'") == good and clean_db_url(f'"{good}"') == good
-    assert clean_db_url("postgres://u:p@h/db").startswith("postgresql://") and clean_db_url("").startswith("sqlite")
+    tail = "u:p@ep-x-pooler.neon.tech/db?sslmode=require"; want = "postgresql+psycopg2://" + tail
+    for raw in (f"postgresql://{tail}", f"psql 'postgresql://{tail}'", f'"postgres://{tail}"', f"postgresql+psycopg://{tail}", want):
+        assert clean_db_url(raw) == want
+    assert clean_db_url("").startswith("sqlite")
+    from sqlalchemy import create_engine; create_engine(want)  # driver import must succeed

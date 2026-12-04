@@ -6,9 +6,9 @@ from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 def env(k, d=""): return os.environ.get(k, d)
 def clean_db_url(u):
-    """Tolerate pasted values like: psql 'postgresql://...' or quoted strings."""
-    m = re.search(r"postgres(?:ql)?://[^\s'\"]+", u or "")
-    if m: return m.group(0).replace("postgres://", "postgresql://", 1)
+    """Tolerate pasted values like psql '...' and force the psycopg2 driver (newer SQLAlchemy defaults to psycopg3)."""
+    m = re.search(r"postgres(?:ql)?(?:\+\w+)?://([^\s'\"]+)", u or "")
+    if m: return "postgresql+psycopg2://" + m.group(1)
     return (u or "").strip() or "sqlite:///./consistency.db"
 _url = clean_db_url(env("DATABASE_URL"))
 _sq = _url.startswith("sqlite")
