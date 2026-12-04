@@ -57,9 +57,13 @@ def _res(d):
     data = d.get("data") or {}
     return {"ok": bool(d.get("status")) and data.get("status") != "failed", "state": data.get("status", "error"),
             "message": data.get("display_text") or d.get("message") or "Approve the prompt on your phone."}
+def customer_email(phone):
+    """Paystack insists on a valid email. Build one on a domain the operator controls (never a third party's, so no receipts leak)."""
+    domain = env("PAYSTACK_EMAIL_DOMAIN").strip() or env("VERCEL_PROJECT_PRODUCTION_URL").strip() or "example.com"
+    return f"{phone}@{domain.removeprefix('https://').removeprefix('http://').strip('/')}"
 def paystack_charge(p, phone, network):
     try:
-        return _res(_ps("POST", "/charge", provider=p.provider, json={"email": f"{phone}@consistency.wifi", "amount": int(round(p.amount * 100)), "currency": "GHS",
+        return _res(_ps("POST", "/charge", provider=p.provider, json={"email": customer_email(phone), "amount": int(round(p.amount * 100)), "currency": "GHS",
                     "reference": p.reference, "mobile_money": {"phone": phone, "provider": network}}))
     except Exception: return {"ok": False, "state": "error", "message": "Payment service unreachable. Please try again."}
 def paystack_otp(ref, otp, provider="paystack"):

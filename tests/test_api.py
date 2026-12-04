@@ -165,3 +165,14 @@ def test_mode_switch(c, H, monkeypatch):
         with SessionLocal() as db:
             row = db.get(AppSetting, "payment_mode")
             if row: db.delete(row); db.commit()
+
+def test_paystack_customer_email_is_valid(monkeypatch):
+    import re
+    seen = {}
+    monkeypatch.setattr(S, "_ps", lambda m, path, provider="paystack", **kw: seen.update(kw["json"]) or {"status": True, "data": {"status": "pay_offline"}})
+    class P: amount = 15; reference = "CNS-X"; provider = "paystack_test"
+    for env_domain in ("", "https://shop.example.org/"):
+        monkeypatch.setenv("PAYSTACK_EMAIL_DOMAIN", env_domain); monkeypatch.delenv("VERCEL_PROJECT_PRODUCTION_URL", raising=False)
+        S.paystack_charge(P, "0244139665", "mtn")
+        assert re.fullmatch(r"0244139665@[a-z0-9.-]+\.[a-z]{2,}", seen["email"]), seen["email"]
+    assert seen["email"] == "0244139665@shop.example.org" and ".wifi" not in seen["email"]
