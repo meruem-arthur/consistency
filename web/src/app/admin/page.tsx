@@ -54,6 +54,8 @@ function Dashboard({ T }: any) {
     <div className="flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-amber-500/15 px-3 py-1 text-amber-400">payments: {o.payment_mode}</span><span className="rounded-full bg-amber-500/15 px-3 py-1 text-amber-400">router: {o.router_mode}</span></div></div>);
 }
 
+const Field = ({ ed, setEd, k, label, type = "text", ...r }: any) => <label className="block text-sm text-slate-300">{label}<input className="field mt-1" type={type} value={ed[k] ?? ""} onChange={(e) => setEd({ ...ed, [k]: e.target.value })} {...r} /></label>;
+
 function Packages({ T, toast }: any) {
   const [list, setList] = useState<any[] | null>(null), [ed, setEd] = useState<any>(null);
   const load = useCallback(() => api("/api/admin/packages", { token: T }).then(setList), [T]);
@@ -63,7 +65,6 @@ function Packages({ T, toast }: any) {
     const body = { name: ed.name, description: ed.description || "", price: +ed.price, duration_minutes: +ed.duration_minutes, down_kbps: n(ed.down_kbps), up_kbps: n(ed.up_kbps), max_devices: +ed.max_devices || 1, active: ed.active ?? true };
     try { await api(ed.id ? `/api/admin/packages/${ed.id}` : "/api/admin/packages", { method: ed.id ? "PUT" : "POST", token: T, body: JSON.stringify(body) }); toast("Package saved"); setEd(null); load(); } catch (x: any) { toast(x.message, true); }
   }
-  const F = ({ k, label, type = "text", ...r }: any) => <label className="block text-sm text-slate-300">{label}<input className="field mt-1" type={type} value={ed[k] ?? ""} onChange={(e) => setEd({ ...ed, [k]: e.target.value })} {...r} /></label>;
   return (<><Panel title="Packages" right={<Btn sm onClick={() => setEd({ max_devices: 1, active: true })}><Plus size={16} />Add package</Btn>}>
     {!list ? <Empty t="Loading…" /> : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((p) => (
       <div key={p.id} className={`rounded-xl border border-line bg-ink/60 p-4 transition hover:-translate-y-1 hover:border-aqua/50 ${p.active ? "" : "opacity-50"}`}>
@@ -72,8 +73,8 @@ function Packages({ T, toast }: any) {
         <div className="text-sm text-slate-400">{dur(p.duration_minutes)} · {p.max_devices} device{p.max_devices > 1 ? "s" : ""}{p.down_kbps ? ` · ${p.down_kbps / 1000}Mbps` : ""}</div>
         <div className="mt-3 flex gap-2"><Btn sm onClick={() => setEd(p)}>Edit</Btn><Btn sm v="ghost" onClick={async () => { try { await api(`/api/admin/packages/${p.id}`, { method: "PUT", token: T, body: JSON.stringify({ ...p, active: !p.active }) }); load(); } catch (x: any) { toast(x.message, true); } }}>{p.active ? "Disable" : "Enable"}</Btn></div></div>))}</div>}</Panel>
     {ed && <Modal title={ed.id ? "Edit package" : "New package"} onClose={() => setEd(null)}><form onSubmit={save} className="space-y-3">
-      <F k="name" label="Name" required /><F k="description" label="Description" /><div className="grid grid-cols-2 gap-3"><F k="price" label="Price (GH₵)" type="number" step="0.01" min="0.01" required /><F k="duration_minutes" label="Duration (minutes)" type="number" min="1" required /></div>
-      <div className="grid grid-cols-3 gap-3"><F k="down_kbps" label="Down kbps" type="number" /><F k="up_kbps" label="Up kbps" type="number" /><F k="max_devices" label="Devices" type="number" min="1" /></div>
+      <Field ed={ed} setEd={setEd} k="name" label="Name" required /><Field ed={ed} setEd={setEd} k="description" label="Description" /><div className="grid grid-cols-2 gap-3"><Field ed={ed} setEd={setEd} k="price" label="Price (GH₵)" type="number" step="0.01" min="0.01" required /><Field ed={ed} setEd={setEd} k="duration_minutes" label="Duration (minutes)" type="number" min="1" required /></div>
+      <div className="grid grid-cols-3 gap-3"><Field ed={ed} setEd={setEd} k="down_kbps" label="Down kbps" type="number" /><Field ed={ed} setEd={setEd} k="up_kbps" label="Up kbps" type="number" /><Field ed={ed} setEd={setEd} k="max_devices" label="Devices" type="number" min="1" /></div>
       <p className="text-xs text-slate-500">Speed and device limits are saved but only enforced once a real router is connected.</p><Btn className="w-full">Save</Btn></form></Modal>}</>);
 }
 
@@ -145,6 +146,16 @@ function Transactions({ T, toast }: any) {
   </Panel>);
 }
 
+function ModeOption({ s, m, title, desc, onPick }: any) {
+  const o = s.options[m], cur = s.mode === m;
+  return (<div className={`rounded-xl border p-4 ${cur ? "border-aqua/60 bg-aqua/5" : "border-line bg-ink/60"}`}>
+    <div className="flex items-center justify-between"><b>{title}</b>{cur && <Pill s="active" />}</div>
+    <p className="mt-1 text-sm text-slate-400">{desc[m]}</p>
+    <p className="mt-1 text-xs text-slate-500">Key detected: {o.key}</p>
+    {!o.available && <p className="mt-2 text-sm text-amber-400">{o.problem}</p>}
+    <Btn v={m === "live" ? "red" : "cyan"} sm className="mt-3" disabled={cur || !o.available} onClick={() => onPick(m)}>{cur ? "In use" : `Switch to ${title}`}</Btn></div>);
+}
+
 function SettingsView({ T, toast }: any) {
   const [s, setS] = useState<any>(null), [conf, setConf] = useState<string | null>(null);
   const load = useCallback(() => api("/api/admin/settings", { token: T }).then(setS), [T]);
@@ -156,21 +167,12 @@ function SettingsView({ T, toast }: any) {
     try { await api("/api/admin/settings/mode", { method: "PUT", token: T, body: JSON.stringify({ mode: m }) }); toast("Payment mode is now " + m); load(); }
     catch (e: any) { toast(e.message, true); }
   }
-  const Opt = ({ m, title }: { m: "test" | "live"; title: string }) => {
-    const o = s.options[m], cur = s.mode === m;
-    return (<div className={`rounded-xl border p-4 ${cur ? "border-aqua/60 bg-aqua/5" : "border-line bg-ink/60"}`}>
-      <div className="flex items-center justify-between"><b>{title}</b>{cur && <Pill s="active" />}</div>
-      <p className="mt-1 text-sm text-slate-400">{desc[m]}</p>
-      <p className="mt-1 text-xs text-slate-500">Key detected: {o.key}</p>
-      {!o.available && <p className="mt-2 text-sm text-amber-400">{o.problem}</p>}
-      <Btn v={m === "live" ? "red" : "cyan"} sm className="mt-3" disabled={cur || !o.available} onClick={() => setConf(m)}>{cur ? "In use" : `Switch to ${title}`}</Btn></div>);
-  };
   return (<div className="space-y-4">
     <Panel title="Payment mode" right={<span className={`rounded-full px-3 py-1 text-xs font-bold ${s.mode === "live" ? "bg-red-500/15 text-red-400" : "bg-amber-500/15 text-amber-400"}`}>{s.mode.toUpperCase()}</span>}>
       <p className="text-slate-300">{desc[s.mode]}</p>
       {s.mode === "sandbox" && <p className="mt-2 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-300">Sandbox is for development only. Anyone with the site address could use the Simulate approval button to get free vouchers. Do not launch like this.</p>}
     </Panel>
-    {s.switch_enabled ? <div className="grid gap-3 sm:grid-cols-2"><Opt m="test" title="Test" /><Opt m="live" title="Live" /></div>
+    {s.switch_enabled ? <div className="grid gap-3 sm:grid-cols-2"><ModeOption s={s} m="test" title="Test" desc={desc} onPick={setConf} /><ModeOption s={s} m="live" title="Live" desc={desc} onPick={setConf} /></div>
       : <Panel title="Switching from the dashboard is off"><p className="text-sm text-slate-400">The mode comes from <b>PAYMENT_MODE</b> ({s.base_mode}) in your server environment. To allow switching between Test and Live here, add <b>ALLOW_MODE_SWITCH=true</b> and redeploy. Remove it before launch to lock the mode again.</p></Panel>}
     {conf && <Modal title={`Switch to ${conf === "live" ? "Live" : "Test"} mode?`} onClose={() => setConf(null)}>
       <p className="mb-4 text-slate-300">{conf === "live" ? "New payments will charge real money through Paystack." : "New payments will use the Paystack test environment. No real money moves."} Payments already started keep the mode they began in.</p>
