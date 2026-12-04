@@ -10,6 +10,10 @@
 
 Live mode refuses to start unless JWT_SECRET, ADMIN_PASSWORD, PAYSTACK_SECRET_KEY and DATABASE_URL are set.
 
+## Frontend (Next.js + Tailwind)
+Source is in `web/` (Next.js, Tailwind v4, lucide-react, static export). The built site is committed in `public/` so Vercel needs no Node build.
+After editing `web/`, run `npm run build:web` from the repo root and commit `public/`.
+
 ## Local
     python -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
     pytest

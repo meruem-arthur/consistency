@@ -5,3 +5,6 @@ node_modules/
 __pycache__/
 .vercel/
 .pytest_cache/
+web/.next/
+web/out/
+web/next-env.d.ts
