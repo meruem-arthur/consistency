@@ -100,3 +100,68 @@ def test_db_url_cleaner():
         assert clean_db_url(raw) == want
     assert clean_db_url("").startswith("sqlite")
     from sqlalchemy import create_engine; create_engine(want)  # driver import must succeed
+
+# ---- payment removal, mode switch, startup safeguard ----
+import itertools
+_ph = itertools.count(1000000)
+def buy_new(c):  # fresh phone number each time so the 3-pending-per-phone limit never interferes
+    return c.post("/api/payments/initiate", json={"package_id": 1, "phone": f"024{next(_ph)}"}).json()
+
+def test_remove_pending_but_never_paid(c, H):
+    p = buy_new(c); ref = p["reference"]
+    listed = {x["reference"]: x for x in c.get("/api/admin/payments", headers=H).json()}
+    assert listed[ref]["deletable"] is True
+    assert c.delete(f"/api/admin/payments/{ref}").status_code == 401
+    assert c.delete(f"/api/admin/payments/{ref}", headers=H).status_code == 200
+    assert c.get(f"/api/payments/{ref}").status_code == 404
+    paid = buy_new(c); c.post(f"/api/payments/sandbox/confirm/{paid['reference']}")
+    assert c.get(f"/api/payments/{paid['reference']}").json()["voucher"]
+    r = c.delete(f"/api/admin/payments/{paid['reference']}", headers=H)
+    assert r.status_code == 409 and "Paid" in r.json()["detail"]
+    assert c.get(f"/api/payments/{paid['reference']}").json()["status"] == "success"
+
+def test_clear_unpaid_keeps_paid(c, H):
+    paid = buy_new(c); c.post(f"/api/payments/sandbox/confirm/{paid['reference']}")
+    open_refs = [buy_new(c)["reference"] for _ in range(2)]
+    assert c.post("/api/admin/payments/clear-unpaid").status_code == 401
+    assert c.post("/api/admin/payments/clear-unpaid", headers=H).json()["removed"] >= 2
+    assert all(c.get(f"/api/payments/{r}").status_code == 404 for r in open_refs)
+    assert c.get(f"/api/payments/{paid['reference']}").json()["status"] == "success"
+
+def test_bad_payment_mode_stops_startup(monkeypatch):
+    for bad in ("test", "testing allowed", "Live ", "sandbox-ish"):
+        monkeypatch.setenv("PAYMENT_MODE", bad)
+        if bad.strip().lower() == "live": continue  # case/space-insensitive 'live' is valid (then needs live env vars)
+        with pytest.raises(RuntimeError, match="PAYMENT_MODE"):
+            with TestClient(app): pass
+
+def test_test_provider_never_uses_a_live_key(monkeypatch):
+    monkeypatch.delenv("PAYSTACK_TEST_SECRET_KEY", raising=False)
+    monkeypatch.setenv("PAYSTACK_SECRET_KEY", "sk_live_real")
+    assert S.paystack_key("paystack_test") == "" and S.paystack_key("paystack") == "sk_live_real"
+    monkeypatch.setenv("PAYSTACK_TEST_SECRET_KEY", "sk_live_oops"); assert S.paystack_key("paystack_test") == ""
+    monkeypatch.setenv("PAYSTACK_TEST_SECRET_KEY", "sk_test_ok"); assert S.paystack_key("paystack_test") == "sk_test_ok"
+
+def test_mode_switch(c, H, monkeypatch):
+    from consistency.models import AppSetting
+    try:
+        assert c.get("/api/admin/settings").status_code == 401
+        s = c.get("/api/admin/settings", headers=H).json(); assert s["mode"] == "sandbox" and s["switch_enabled"] is False
+        assert c.put("/api/admin/settings/mode", headers=H, json={"mode": "test"}).status_code == 403   # switch off
+        monkeypatch.setenv("ALLOW_MODE_SWITCH", "true")
+        assert c.put("/api/admin/settings/mode", headers=H, json={"mode": "sandbox"}).status_code == 422  # can't pick sandbox
+        assert c.put("/api/admin/settings/mode", headers=H, json={"mode": "test"}).status_code == 400    # no test key yet
+        monkeypatch.setenv("PAYSTACK_TEST_SECRET_KEY", "sk_test_abc")
+        assert c.put("/api/admin/settings/mode", headers=H, json={"mode": "test"}).status_code == 200
+        assert c.get("/api/admin/settings", headers=H).json()["mode"] == "test"
+        monkeypatch.setattr(S, "paystack_charge", lambda p, ph, net: {"ok": True, "state": "pay_offline", "message": "Approve"})
+        p = buy_new(c); assert p["sandbox"] is False                      # real Paystack flow, no free-voucher button
+        assert c.post(f"/api/payments/sandbox/confirm/{p['reference']}").status_code == 404
+        assert c.delete(f"/api/admin/payments/{p['reference']}", headers=H).status_code == 409   # fresh gateway payment is protected
+        assert c.put("/api/admin/settings/mode", headers=H, json={"mode": "live"}).status_code == 400  # no live key/secrets
+        monkeypatch.delenv("ALLOW_MODE_SWITCH")                        # switch off again -> falls back to PAYMENT_MODE
+        assert c.get("/api/admin/settings", headers=H).json()["mode"] == "sandbox"
+    finally:
+        with SessionLocal() as db:
+            row = db.get(AppSetting, "payment_mode")
+            if row: db.delete(row); db.commit()

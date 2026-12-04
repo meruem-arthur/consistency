@@ -1,7 +1,7 @@
 import secrets, hmac, hashlib, json, httpx
 from datetime import timedelta
 from sqlalchemy import select
-from .core import env, utcnow, is_live
+from .core import env, utcnow, base_mode, switch_enabled
 from .models import *
 from .mikrotik import get_driver, RouterError
 
@@ -28,27 +28,51 @@ PAYSTACK = "https://api.paystack.co"
 def momo_provider(phone):
     p = phone[:3]
     return "mtn" if p in ("024","025","053","054","055","059") else "vod" if p in ("020","050") else "atl" if p in ("026","027","056","057") else None
-def _ps(method, path, **kw):
-    return httpx.request(method, PAYSTACK + path, headers={"Authorization": "Bearer " + env("PAYSTACK_SECRET_KEY")}, timeout=20, **kw).json()
+def get_mode(db):
+    """Effective payment mode: sandbox | live | test. A dashboard choice only counts while ALLOW_MODE_SWITCH is on."""
+    if switch_enabled():
+        s = db.get(AppSetting, "payment_mode")
+        if s and s.value in ("live", "test"): return s.value
+    return base_mode()
+def paystack_key(provider):
+    """Key for a payment's provider. The test provider can only ever use an sk_test_ key."""
+    if provider == "paystack_test":
+        k = env("PAYSTACK_TEST_SECRET_KEY") or env("PAYSTACK_SECRET_KEY")
+        return k if k.startswith("sk_test_") else ""
+    return env("PAYSTACK_SECRET_KEY")
+def key_kind(k): return "missing" if not k else "test" if k.startswith("sk_test_") else "live" if k.startswith("sk_live_") else "unknown"
+def mode_options():
+    lk, tk = paystack_key("paystack"), paystack_key("paystack_test")
+    gaps = [n for n in ("JWT_SECRET", "ADMIN_PASSWORD", "DATABASE_URL") if not env(n)]
+    return {"live": {"available": bool(lk) and not gaps, "key": key_kind(lk),
+                     "problem": "Set PAYSTACK_SECRET_KEY in the server environment" if not lk else ("Set " + ", ".join(gaps) + " in the server environment") if gaps else ""},
+            "test": {"available": bool(tk), "key": key_kind(tk), "problem": "" if tk else "Set PAYSTACK_TEST_SECRET_KEY (an sk_test_ key) in the server environment"}}
+def deletable(p):
+    """Paid payments are never removable; a real-gateway payment still pending may be mid-approval, so it waits 15 minutes."""
+    if p.status == "success": return False
+    return p.provider == "sandbox" or p.status != "pending" or utcnow() - p.created_at > timedelta(minutes=15)
+def _ps(method, path, provider="paystack", **kw):
+    return httpx.request(method, PAYSTACK + path, headers={"Authorization": "Bearer " + paystack_key(provider)}, timeout=20, **kw).json()
 def _res(d):
     data = d.get("data") or {}
     return {"ok": bool(d.get("status")) and data.get("status") != "failed", "state": data.get("status", "error"),
             "message": data.get("display_text") or d.get("message") or "Approve the prompt on your phone."}
 def paystack_charge(p, phone, network):
     try:
-        return _res(_ps("POST", "/charge", json={"email": f"{phone}@consistency.wifi", "amount": int(round(p.amount * 100)), "currency": "GHS",
+        return _res(_ps("POST", "/charge", provider=p.provider, json={"email": f"{phone}@consistency.wifi", "amount": int(round(p.amount * 100)), "currency": "GHS",
                     "reference": p.reference, "mobile_money": {"phone": phone, "provider": network}}))
     except Exception: return {"ok": False, "state": "error", "message": "Payment service unreachable. Please try again."}
-def paystack_otp(ref, otp):
-    try: return _res(_ps("POST", "/charge/submit_otp", json={"otp": otp, "reference": ref}))
+def paystack_otp(ref, otp, provider="paystack"):
+    try: return _res(_ps("POST", "/charge/submit_otp", provider=provider, json={"otp": otp, "reference": ref}))
     except Exception: return {"ok": False, "state": "error", "message": "Payment service unreachable. Please try again."}
 def valid_paystack_sig(raw, sig):
-    return hmac.compare_digest(hmac.new(env("PAYSTACK_SECRET_KEY").encode(), raw, hashlib.sha512).hexdigest(), sig or "")
+    keys = {k for k in (paystack_key("paystack"), paystack_key("paystack_test")) if k}
+    return any(hmac.compare_digest(hmac.new(k.encode(), raw, hashlib.sha512).hexdigest(), sig or "") for k in keys)
 
 def verify_with_gateway(p):
     """Server-side verification. Sandbox reads local state; live asks Paystack directly (never trusts the webhook body)."""
-    if not is_live(): return {"status": p.gateway_status or "pending", "amount": p.amount}
-    try: data = _ps("GET", f"/transaction/verify/{p.reference}").get("data") or {}
+    if p.provider == "sandbox": return {"status": p.gateway_status or "pending", "amount": p.amount}
+    try: data = _ps("GET", f"/transaction/verify/{p.reference}", provider=p.provider).get("data") or {}
     except Exception: return {"status": "pending", "amount": 0}
     st = {"success": "success", "failed": "failed", "abandoned": "failed", "reversed": "failed"}.get(data.get("status"), "pending")
     if st == "success" and data.get("currency") != "GHS": st = "failed"

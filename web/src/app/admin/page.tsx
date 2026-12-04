@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { LayoutDashboard, Package, Ticket, Receipt, Users, Router as RouterIcon, LogOut, Menu, Eye, EyeOff, Lock, Mail, Plus, Search, Copy, Wifi, TrendingUp, CreditCard, CheckCircle2, Clock } from "lucide-react";
+import { LayoutDashboard, Package, Ticket, Receipt, Users, Router as RouterIcon, LogOut, Menu, Eye, EyeOff, Lock, Mail, Plus, Search, Copy, Wifi, TrendingUp, CreditCard, CheckCircle2, Clock, Trash2, Settings as SettingsIcon } from "lucide-react";
 import { api, money, dur, when } from "@/lib/api";
 import { Btn, Pill, Modal, useToast } from "@/components/ui";
 
-const NAV = [["Dashboard", LayoutDashboard], ["Packages", Package], ["Vouchers", Ticket], ["Transactions", Receipt], ["Customers", Users], ["Routers", RouterIcon]] as const;
+const NAV = [["Dashboard", LayoutDashboard], ["Packages", Package], ["Vouchers", Ticket], ["Transactions", Receipt], ["Customers", Users], ["Routers", RouterIcon], ["Settings", SettingsIcon]] as const;
 const Panel = ({ title, right, children }: any) => <section className="animate-rise rounded-2xl border border-line bg-panel p-4"><div className="mb-3 flex items-center justify-between gap-2"><h2 className="font-bold">{title}</h2>{right}</div>{children}</section>;
 const Empty = ({ t }: { t: string }) => <div className="py-10 text-center text-slate-500">{t}</div>;
 const Table = ({ head, children }: any) => <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-slate-400">{head.map((h: string) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr></thead><tbody className="[&_td]:border-t [&_td]:border-line [&_td]:px-2 [&_td]:py-2.5 [&_tr:hover]:bg-aqua/5">{children}</tbody></table></div>;
@@ -116,6 +116,68 @@ function Routers({ T, toast }: any) {
       <Btn v="cyan" onClick={async () => { try { await api("/api/admin/routers", { method: "POST", token: T, body: JSON.stringify({ name: n, host: h }) }); setN(""); setH(""); toast("Router added"); load(); } catch (x: any) { toast(x.message, true); } }}>Add</Btn></div></Panel></div>);
 }
 
+function Transactions({ T, toast }: any) {
+  const [d, setD] = useState<any[] | null>(null), [q, setQ] = useState(""), [conf, setConf] = useState<any>(null);
+  const load = useCallback(() => api("/api/admin/payments", { token: T }).then(setD), [T]);
+  useEffect(() => { load(); }, [load]);
+  const rows = d?.filter((r) => JSON.stringify(r).toLowerCase().includes(q.toLowerCase()));
+  const clearable = d?.filter((r) => r.deletable).length || 0;
+  async function run() {
+    const c = conf; setConf(null);
+    try {
+      if (c.all) { const r = await api("/api/admin/payments/clear-unpaid", { method: "POST", token: T }); toast(`Removed ${r.removed} unpaid payment${r.removed === 1 ? "" : "s"}`); }
+      else { await api(`/api/admin/payments/${c.x.reference}`, { method: "DELETE", token: T }); toast("Payment removed"); }
+      load();
+    } catch (e: any) { toast(e.message, true); }
+  }
+  return (<Panel title="" right={null}>
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div className="relative min-w-[200px] flex-1"><Search size={16} className="absolute left-3 top-3.5 text-slate-500" /><input className="field pl-9" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <Btn v="red" disabled={!clearable} onClick={() => setConf({ all: true })}><Trash2 size={15} className="mr-1 inline" />Clear unpaid{clearable ? ` (${clearable})` : ""}</Btn>
+    </div>
+    {!rows ? <Empty t="Loading…" /> : rows.length === 0 ? <Empty t="No transactions yet." /> : <Table head={["Reference", "Phone", "Package", "Amount", "Provider", "Status", "Time", " "]}>{rows.map((x: any) =>
+      <tr key={x.reference}><td className="font-mono text-xs">{x.reference}</td><td>{x.phone}</td><td>{x.package}</td><td>{money(x.amount)}</td><td>{x.provider}</td><td><Pill s={x.status} /></td><td className="text-slate-400">{when(x.created_at)}</td>
+        <td className="text-right">{x.deletable ? <button title="Remove" className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/15 hover:text-red-400" onClick={() => setConf({ x })}><Trash2 size={16} /></button> : <span className="text-slate-600" title={x.status === "success" ? "Paid payments can't be removed" : "Still pending: wait 15 minutes"}>-</span>}</td></tr>)}</Table>}
+    {conf && <Modal title={conf.all ? "Clear unpaid payments?" : "Remove payment?"} onClose={() => setConf(null)}>
+      <p className="mb-2 text-slate-300">{conf.all ? `Remove ${clearable} unpaid payment${clearable === 1 ? "" : "s"} (pending, failed, cancelled or timed out).` : <>Remove <b className="font-mono">{conf.x.reference}</b> ({conf.x.status})?</>}</p>
+      <p className="mb-4 text-sm text-slate-400">Paid transactions and their vouchers are never touched. Real Paystack payments less than 15 minutes old are kept, in case the customer is still approving.</p>
+      <div className="flex gap-2"><Btn v="red" onClick={run}>Yes, remove</Btn><Btn v="ghost" onClick={() => setConf(null)}>Cancel</Btn></div></Modal>}
+  </Panel>);
+}
+
+function SettingsView({ T, toast }: any) {
+  const [s, setS] = useState<any>(null), [conf, setConf] = useState<string | null>(null);
+  const load = useCallback(() => api("/api/admin/settings", { token: T }).then(setS), [T]);
+  useEffect(() => { load(); }, [load]);
+  if (!s) return <Empty t="Loading…" />;
+  const desc: any = { sandbox: "No real payment happens. The Simulate approval button gives out free vouchers.", test: "Real Paystack flow with an sk_test_ key. No real money and no free vouchers.", live: "Real Paystack payments with real money." };
+  async function apply() {
+    const m = conf!; setConf(null);
+    try { await api("/api/admin/settings/mode", { method: "PUT", token: T, body: JSON.stringify({ mode: m }) }); toast("Payment mode is now " + m); load(); }
+    catch (e: any) { toast(e.message, true); }
+  }
+  const Opt = ({ m, title }: { m: "test" | "live"; title: string }) => {
+    const o = s.options[m], cur = s.mode === m;
+    return (<div className={`rounded-xl border p-4 ${cur ? "border-aqua/60 bg-aqua/5" : "border-line bg-ink/60"}`}>
+      <div className="flex items-center justify-between"><b>{title}</b>{cur && <Pill s="active" />}</div>
+      <p className="mt-1 text-sm text-slate-400">{desc[m]}</p>
+      <p className="mt-1 text-xs text-slate-500">Key detected: {o.key}</p>
+      {!o.available && <p className="mt-2 text-sm text-amber-400">{o.problem}</p>}
+      <Btn v={m === "live" ? "red" : "cyan"} sm className="mt-3" disabled={cur || !o.available} onClick={() => setConf(m)}>{cur ? "In use" : `Switch to ${title}`}</Btn></div>);
+  };
+  return (<div className="space-y-4">
+    <Panel title="Payment mode" right={<span className={`rounded-full px-3 py-1 text-xs font-bold ${s.mode === "live" ? "bg-red-500/15 text-red-400" : "bg-amber-500/15 text-amber-400"}`}>{s.mode.toUpperCase()}</span>}>
+      <p className="text-slate-300">{desc[s.mode]}</p>
+      {s.mode === "sandbox" && <p className="mt-2 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-300">Sandbox is for development only. Anyone with the site address could use the Simulate approval button to get free vouchers. Do not launch like this.</p>}
+    </Panel>
+    {s.switch_enabled ? <div className="grid gap-3 sm:grid-cols-2"><Opt m="test" title="Test" /><Opt m="live" title="Live" /></div>
+      : <Panel title="Switching from the dashboard is off"><p className="text-sm text-slate-400">The mode comes from <b>PAYMENT_MODE</b> ({s.base_mode}) in your server environment. To allow switching between Test and Live here, add <b>ALLOW_MODE_SWITCH=true</b> and redeploy. Remove it before launch to lock the mode again.</p></Panel>}
+    {conf && <Modal title={`Switch to ${conf === "live" ? "Live" : "Test"} mode?`} onClose={() => setConf(null)}>
+      <p className="mb-4 text-slate-300">{conf === "live" ? "New payments will charge real money through Paystack." : "New payments will use the Paystack test environment. No real money moves."} Payments already started keep the mode they began in.</p>
+      <div className="flex gap-2"><Btn v={conf === "live" ? "red" : "cyan"} onClick={apply}>Yes, switch</Btn><Btn v="ghost" onClick={() => setConf(null)}>Cancel</Btn></div></Modal>}
+  </div>);
+}
+
 export default function Admin() {
   const [T, setT] = useState<string | null>(null), [ready, setReady] = useState(false), [v, setV] = useState("Dashboard"), [open, setOpen] = useState(false);
   const [toastNode, toast] = useToast();
@@ -123,7 +185,7 @@ export default function Admin() {
   if (!ready) return null;
   if (!T) return <div className="dark min-h-screen bg-ink text-slate-100"><Login onToken={setT} /></div>;
   const view = v === "Dashboard" ? <Dashboard T={T} /> : v === "Packages" ? <Packages T={T} toast={toast} /> : v === "Vouchers" ? <Vouchers T={T} toast={toast} /> : v === "Routers" ? <Routers T={T} toast={toast} /> :
-    v === "Transactions" ? <Simple T={T} path="/api/admin/payments" cols={["Reference", "Phone", "Package", "Amount", "Provider", "Status", "Time"]} empty="No transactions yet." row={(x: any) => <tr key={x.reference}><td className="font-mono text-xs">{x.reference}</td><td>{x.phone}</td><td>{x.package}</td><td>{money(x.amount)}</td><td>{x.provider}</td><td><Pill s={x.status} /></td><td className="text-slate-400">{when(x.created_at)}</td></tr>} /> :
+    v === "Transactions" ? <Transactions T={T} toast={toast} /> : v === "Settings" ? <SettingsView T={T} toast={toast} /> :
     <Simple T={T} path="/api/admin/customers" cols={["Phone", "Purchases", "Total spent", "Joined"]} empty="No customers yet." row={(x: any) => <tr key={x.phone}><td>{x.phone}</td><td>{x.purchases}</td><td>{money(x.spent)}</td><td className="text-slate-400">{new Date(x.joined + "Z").toLocaleDateString()}</td></tr>} />;
   return (<div className="dark flex min-h-screen bg-ink text-slate-100">
     <aside className={`fixed inset-y-0 left-0 z-40 w-60 border-r border-line bg-[#0a1329] p-3 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>

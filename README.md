@@ -8,6 +8,10 @@
 3. **Paystack**: dashboard > Settings > API & Webhooks: set the webhook URL to `https://YOUR-DOMAIN/api/payments/webhook`. Use `sk_test_` + `PAYMENT_MODE=live` first to test with Paystack test mode, then switch to `sk_live_`.
 4. Tables and the first admin are created automatically on first start (no Alembic migrations yet).
 
+`PAYMENT_MODE` must be exactly `sandbox` or `live`; any other value stops the app from starting.
+
+**Dashboard Live/Test switch (optional):** set `ALLOW_MODE_SWITCH=true` and `PAYSTACK_TEST_SECRET_KEY=sk_test_...`, then use Admin > Settings. Test mode runs the real Paystack flow with the test key only (no real money, no free vouchers). Remove `ALLOW_MODE_SWITCH` before launch and the switch disappears.
+
 Live mode refuses to start unless JWT_SECRET, ADMIN_PASSWORD, PAYSTACK_SECRET_KEY and DATABASE_URL are set.
 
 ## Frontend (Next.js + Tailwind)

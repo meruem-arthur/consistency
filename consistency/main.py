@@ -2,7 +2,7 @@ import secrets, json
 from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import select, func, delete
 from .core import *
 from .models import *
 from . import services as S
@@ -10,7 +10,9 @@ from . import services as S
 from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(_):
-    if is_live():
+    if base_mode() not in ("sandbox", "live"):
+        raise RuntimeError(f"PAYMENT_MODE must be exactly 'sandbox' or 'live' (got '{env('PAYMENT_MODE')}'). Fix it in the server environment variables and redeploy.")
+    if base_mode() == "live":
         for k in ("JWT_SECRET", "ADMIN_PASSWORD", "PAYSTACK_SECRET_KEY", "DATABASE_URL"):
             if not env(k): raise RuntimeError(f"{k} must be set in live mode")
     Base.metadata.create_all(engine); seed(); yield
@@ -70,14 +72,16 @@ class PayIn(BaseModel):
 def initiate(b: PayIn, db=Depends(get_db)):
     pkg = db.get(Package, b.package_id)
     if not pkg or not pkg.active: raise HTTPException(404, "Package unavailable")
-    live = is_live()
+    mode = S.get_mode(db); live = mode in ("live", "test")
+    prov = {"live": "paystack", "test": "paystack_test"}.get(mode, "sandbox")
+    if live and not S.paystack_key(prov): raise HTTPException(503, "Payments are temporarily unavailable. Please try again later.")
     net = b.network or S.momo_provider(b.phone)
     if live and not net: raise HTTPException(400, "Please choose your Mobile Money network")
     c = db.scalar(select(Customer).where(Customer.phone == b.phone)) or Customer(phone=b.phone)
     db.add(c); db.flush()
     if db.scalar(select(func.count()).select_from(Payment).where(Payment.customer_id == c.id, Payment.status == "pending", Payment.created_at > utcnow() - dt.timedelta(minutes=10))) >= 3:
         raise HTTPException(429, "Too many pending payments. Please wait a few minutes.")
-    p = Payment(reference="CNS-" + secrets.token_hex(8).upper(), customer_id=c.id, package_id=pkg.id, amount=pkg.price, provider="paystack" if live else "sandbox")
+    p = Payment(reference="CNS-" + secrets.token_hex(8).upper(), customer_id=c.id, package_id=pkg.id, amount=pkg.price, provider=prov)
     db.add(p); db.flush()
     out = {"reference": p.reference, "amount": p.amount, "status": p.status, "sandbox": not live, "state": "pay_offline", "message": "Approve the prompt on your phone."}
     if live:
@@ -91,12 +95,12 @@ class Otp(BaseModel): otp: str = Field(min_length=3, max_length=10)
 @app.post("/api/payments/{ref}/otp")
 def submit_otp(ref: str, b: Otp, db=Depends(get_db)):
     p = db.scalar(select(Payment).where(Payment.reference == ref))
-    if not p or p.provider != "paystack" or p.status != "pending": raise HTTPException(404)
-    r = S.paystack_otp(ref, b.otp); return {"state": r["state"], "message": r["message"]}
+    if not p or not p.provider.startswith("paystack") or p.status != "pending": raise HTTPException(404)
+    r = S.paystack_otp(ref, b.otp, p.provider); return {"state": r["state"], "message": r["message"]}
 
 @app.post("/api/payments/webhook")
 async def webhook(req: Request, x_signature: str = Header(""), x_paystack_signature: str = Header(""), db=Depends(get_db)):
-    raw = await req.body(); live = is_live()
+    raw = await req.body(); live = S.get_mode(db) in ("live", "test")
     if live:
         if not S.valid_paystack_sig(raw, x_paystack_signature): raise HTTPException(401, "Bad signature")
         d = json.loads(raw); data = d.get("data") or {}; ref = data.get("reference"); key = f"{d.get('event')}:{data.get('id', ref)}"
@@ -114,9 +118,10 @@ async def webhook(req: Request, x_signature: str = Header(""), x_paystack_signat
 @app.post("/api/payments/sandbox/confirm/{ref}")
 def sandbox_confirm(ref: str, db=Depends(get_db)):
     """SANDBOX ONLY: stands in for the customer approving the MoMo prompt. Disabled in live mode."""
-    if is_live(): raise HTTPException(404, "Sandbox confirm is disabled: server is in live mode")
+    if S.get_mode(db) != "sandbox": raise HTTPException(404, "Sandbox confirm is disabled: the server is not in sandbox mode")
     p = db.scalar(select(Payment).where(Payment.reference == ref))
     if not p: raise HTTPException(404, "Payment not found on the server")
+    if p.provider != "sandbox": raise HTTPException(400, "Not a sandbox payment")
     p.gateway_status = "success"; S.settle(db, p, f"{ref}:sandbox-confirm", {"sandbox": True})
     return {"status": p.status}
 
@@ -124,7 +129,7 @@ def sandbox_confirm(ref: str, db=Depends(get_db)):
 def payment_status(ref: str, db=Depends(get_db)):
     p = db.scalar(select(Payment).where(Payment.reference == ref))
     if not p: raise HTTPException(404)
-    if p.status == "pending" and p.provider == "paystack": S.settle(db, p, None, {})
+    if p.status == "pending" and p.provider.startswith("paystack"): S.settle(db, p, None, {})
     v = db.scalar(select(Voucher).where(Voucher.payment_id == p.id)) if p.status == "success" else None
     return {"status": p.status, "voucher": v.code if v else None, "voucher_status": v.status if v else None}
 
@@ -166,7 +171,7 @@ def overview(db=Depends(get_db), _=Depends(admin)):
     return {"revenue": db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status == "success")),
             "payments": {s: cnt(Payment, Payment.status == s) for s in ("success", "pending", "failed", "cancelled")},
             "vouchers": {s: cnt(Voucher, Voucher.status == s) for s in ("active", "used", "expired", "revoked")},
-            "payment_mode": env("PAYMENT_MODE", "sandbox"), "router_mode": env("MIKROTIK_MODE", "simulator")}
+            "payment_mode": S.get_mode(db), "router_mode": env("MIKROTIK_MODE", "simulator")}
 
 # ---- admin reporting & routers ----
 from .mikrotik import get_driver as _drv
@@ -176,7 +181,37 @@ import datetime as _dt
 @app.get("/api/admin/payments")
 def payments(db=Depends(get_db), _=Depends(admin)):
     return [{"reference": p.reference, "phone": p.customer.phone, "package": p.package.name, "amount": p.amount,
-             "provider": p.provider, "status": p.status, "created_at": p.created_at} for p in db.scalars(select(Payment).order_by(Payment.id.desc()).limit(200))]
+             "provider": p.provider, "status": p.status, "created_at": p.created_at, "deletable": S.deletable(p)} for p in db.scalars(select(Payment).order_by(Payment.id.desc()).limit(200))]
+
+def _remove_payment(db, p):
+    if db.scalar(select(Voucher).where(Voucher.payment_id == p.id)): return False
+    db.execute(delete(PaymentEvent).where(PaymentEvent.payment_id == p.id)); db.delete(p); return True
+@app.delete("/api/admin/payments/{reference}")
+def delete_payment(reference: str, db=Depends(get_db), who=Depends(admin)):
+    p = db.scalar(select(Payment).where(Payment.reference == reference))
+    if not p: raise HTTPException(404, "Payment not found")
+    if p.status == "success": raise HTTPException(409, "Paid transactions can't be removed.")
+    if not S.deletable(p): raise HTTPException(409, "This payment is less than 15 minutes old and the customer may still be approving it. Try again later.")
+    if not _remove_payment(db, p): raise HTTPException(409, "This payment has a voucher and can't be removed.")
+    db.add(AuditLog(actor=who, action="payment.delete", detail=reference)); return {"ok": True}
+@app.post("/api/admin/payments/clear-unpaid")
+def clear_unpaid(db=Depends(get_db), who=Depends(admin)):
+    n = sum(1 for p in db.scalars(select(Payment).where(Payment.status != "success")).all() if S.deletable(p) and _remove_payment(db, p))
+    db.add(AuditLog(actor=who, action="payment.clear_unpaid", detail=str(n))); return {"removed": n}
+
+@app.get("/api/admin/settings")
+def get_settings(db=Depends(get_db), _=Depends(admin)):
+    return {"mode": S.get_mode(db), "base_mode": base_mode(), "switch_enabled": switch_enabled(), "options": S.mode_options()}
+class ModeIn(BaseModel): mode: str = Field(pattern="^(live|test)$")
+@app.put("/api/admin/settings/mode")
+def set_mode(b: ModeIn, db=Depends(get_db), who=Depends(admin)):
+    if not switch_enabled(): raise HTTPException(403, "Mode switching is off. Add ALLOW_MODE_SWITCH=true in the server environment to enable it.")
+    o = S.mode_options()[b.mode]
+    if not o["available"]: raise HTTPException(400, o["problem"])
+    s = db.get(AppSetting, "payment_mode")
+    if s: s.value = b.mode
+    else: db.add(AppSetting(key="payment_mode", value=b.mode))
+    db.add(AuditLog(actor=who, action="settings.mode", detail=b.mode)); return {"mode": b.mode}
 
 @app.get("/api/admin/analytics")
 def analytics(days: int = 7, db=Depends(get_db), _=Depends(admin)):
