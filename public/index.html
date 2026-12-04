@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CONSISTENCY Wi-Fi</title><link rel="stylesheet" href="style.css"></head><body>
+<div class="hero"><div class="logo"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#67e8f9" stroke-width="2.2" stroke-linecap="round"><path d="M2 9a15 15 0 0 1 20 0M5 12.5a10.5 10.5 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="#67e8f9"/></svg></div><h1>CONSISTENCY</h1><p>Reliable Internet. Seamless Connection.</p></div>
+<div class="wrap">
+<div class="card"><h2>I have a code</h2><p class="sub">Enter your voucher code to connect</p><div class="row"><input id="vc" placeholder="CONS-XXXX-XXXX" autocapitalize="characters"><button class="btn cy" onclick="redeem()">Connect</button></div><div id="rmsg"></div></div>
+<div class="card"><h2>Choose a package</h2><p class="sub">Select a plan to get online</p><div id="pkgs" class="pkgs"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div></div>
+<div class="card" id="payc"><h2>Pay with Mobile Money</h2><p class="sub">MTN MoMo, Telecel Cash or AT Money</p><input id="phone" inputmode="numeric" maxlength="10" placeholder="Mobile Money number e.g. 0241234567"><select id="net" style="margin-top:8px"><option value="">Network: auto-detect</option><option value="mtn">MTN MoMo</option><option value="vod">Telecel Cash</option><option value="atl">AT Money</option></select><div id="status"></div></div>
+<div class="card"><h2>Already paid?</h2><p class="sub">Paste your payment reference to get your voucher</p><div class="row"><input id="ref" placeholder="CNS-XXXXXXXXXXXXXXXX"><button class="btn gh" onclick="check()">Check</button></div><div id="cmsg"></div></div>
+</div>
+<div class="bar" id="bar"><div><div><b id="bn"></b><div class="sub" id="bp" style="margin:0"></div></div><button class="btn" id="buy" onclick="buy()">Pay now →</button></div></div>
+<script src="config.js"></script><script>
+let sel=null,P=[];const $=i=>document.getElementById(i);const m=(t,c)=>`<div class="msg ${c}">${t}</div>`;
+const dur=x=>x>=1440?x/1440+(x==1440?" day":" days"):x>=60?x/60+(x==60?" hour":" hours"):x+" min";
+async function api(p,o){const r=await fetch(API+p,o);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:"Please check your details and try again.");return d}
+async function load(){try{P=await api("/api/packages");$("pkgs").innerHTML=P.length?P.map(x=>`<div class="pkg" id="k${x.id}" onclick="pick(${x.id})"><i class="dot"></i><h3>${x.name}</h3><span class="chip">${dur(x.duration_minutes)}</span> <span class="chip">${x.max_devices} device</span><div class="p">GH₵${x.price}</div></div>`).join(""):m("No packages available right now.","info")}catch{$("pkgs").innerHTML=m("Couldn't load packages. Check your connection and refresh.","err")}}
+function pick(i){sel=i;document.querySelectorAll(".pkg").forEach(e=>e.classList.remove("sel"));$("k"+i).classList.add("sel");const x=P.find(p=>p.id==i);$("bn").textContent=x.name;$("bp").textContent="GH₵"+x.price+" · "+dur(x.duration_minutes);$("bar").classList.add("on");$("payc").scrollIntoView({behavior:"smooth",block:"center"})}
+async function buy(){$("buy").disabled=true;try{const p=await api("/api/payments/initiate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({package_id:sel,phone:$("phone").value,network:$("net").value||null})});
+$("ref").value=p.reference;$("status").innerHTML=m(`${p.message}<br><small>Ref: ${p.reference}</small>`,"info")+(p.sandbox?`<span class="tag">SANDBOX</span> <button class="btn cy sm" onclick="sim('${p.reference}')">Simulate approval</button>`:"")+(p.state==="send_otp"?`<div class="row"><input id="otp" placeholder="Enter OTP"><button class="btn sm" onclick="otp('${p.reference}')">Submit</button></div>`:"");poll(p.reference)}
+catch(e){$("status").innerHTML=m(e.message.includes("Please check")?"Enter a valid 10-digit number starting with 0.":e.message,"err")}$("buy").disabled=false}
+async function otp(r){try{const d=await api("/api/payments/"+r+"/otp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({otp:$("otp").value})});$("status").innerHTML=m(d.message,"info")}catch(e){$("status").innerHTML=m(e.message,"err")}}
+async function sim(r){await api("/api/payments/sandbox/confirm/"+r,{method:"POST"})}
+function show(s,el){el.innerHTML=m("Payment confirmed.","ok")+`<div class="code">${s.voucher}</div><button class="btn sm" onclick="navigator.clipboard.writeText('${s.voucher}');this.textContent='Copied ✓'">Copy code</button>`+(s.voucher_status==="provisioning_failed"?m("Your payment is safe, but router setup failed. Contact support.","err"):"");$("vc").value=s.voucher;$("bar").classList.remove("on")}
+async function poll(r,n=0){try{const s=await api("/api/payments/"+r);
+if(s.status==="success"&&s.voucher)return show(s,$("status"));
+if(["failed","cancelled"].includes(s.status))return $("status").innerHTML=m("Payment "+s.status+". Nothing was issued. Please try again.","err")}catch{}
+if(n<60)setTimeout(()=>poll(r,n+1),3000);else $("status").innerHTML=m("Payment timed out. If you were charged, paste your reference below.","err")}
+async function check(){try{const s=await api("/api/payments/"+$("ref").value.trim());s.voucher?show(s,$("cmsg")):$("cmsg").innerHTML=m("Payment status: "+s.status,"info")}catch(e){$("cmsg").innerHTML=m("Reference not found.","err")}}
+async function redeem(){try{const d=await api("/api/vouchers/redeem",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:$("vc").value})});
+$("rmsg").innerHTML=m(`${d.package} active until ${new Date(d.expires_at+"Z").toLocaleString()}.`+(d.simulated?" <span class='tag'>SIMULATED router: no real access granted</span>":""),"ok")}catch(e){$("rmsg").innerHTML=m(e.message,"err")}}
+load();
+</script></body></html>
