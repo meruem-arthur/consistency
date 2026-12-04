@@ -19,6 +19,7 @@ export default function Portal() {
   const [sel, setSel] = useState<number | null>(null), [phone, setPhone] = useState(""), [net, setNet] = useState("");
   const [busy, setBusy] = useState(false), [pay, setPay] = useState<any>(null), [ref, setRef] = useState(""), [lookup, setLookup] = useState<any>(null);
   const [code, setCode] = useState(""), [rmsg, setRmsg] = useState<any>(null), [sandbox, setSandbox] = useState(false);
+  const [simErr, setSimErr] = useState("");
   const chosen = pk?.find((p) => p.id === sel);
 
   useEffect(() => { api("/api/packages").then(setPk).catch(() => setErr(true)); }, []);
@@ -30,6 +31,15 @@ export default function Portal() {
       if (["failed", "cancelled"].includes(s.status)) { setPay({ fail: `Payment ${s.status}. Nothing was issued. Please try again.` }); return; }
     } catch {}
     if (n < 60) setTimeout(() => poll(r, n + 1), 3000); else setPay({ fail: "Payment timed out. If you were charged, paste your reference below." });
+  }
+  async function simulate() {
+    setSimErr("");
+    try {
+      await api(`/api/payments/sandbox/confirm/${pay.wait.reference}`, { method: "POST" });
+      const s = await api(`/api/payments/${pay.wait.reference}`);
+      if (s.status === "success" && s.voucher) { setPay({ done: s }); setCode(s.voucher); }
+      else setSimErr("Approved, but status is still: " + s.status);
+    } catch (e: any) { setSimErr(e.message); }
   }
   async function buy() {
     if (!sel) return;
@@ -81,7 +91,8 @@ export default function Portal() {
         {pay?.wait && (<div className="animate-rise mt-3 rounded-2xl bg-blue-50 p-4 text-sm text-blue-900"><div className="flex items-center gap-2 font-semibold"><Loader2 className="animate-spin" size={18} />Waiting for approval</div>
           <p className="mt-1">{pay.wait.message}</p><p className="mt-1 text-xs text-blue-700">Ref: {pay.wait.reference}</p>
           {pay.wait.state === "send_otp" && <OtpBox onSubmit={otp} />}
-          {sandbox && <div className="mt-3 flex items-center gap-2"><span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-700">SANDBOX</span><Btn v="cyan" sm onClick={() => api(`/api/payments/sandbox/confirm/${pay.wait.reference}`, { method: "POST" })}>Simulate approval</Btn></div>}</div>)}
+          {sandbox && <div className="mt-3 flex items-center gap-2"><span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-700">SANDBOX</span><Btn v="cyan" sm onClick={simulate}>Simulate approval</Btn></div>}
+          {sandbox && simErr && <p className="mt-2 text-xs text-red-600">{simErr}</p>}</div>)}
         {pay?.done && <div className="mt-3"><Note k="ok">Payment confirmed. Your voucher is ready.</Note><Voucher code={pay.done.voucher} note={pay.done.voucher_status === "provisioning_failed" && <Note k="err">Your payment is safe, but router setup failed. Contact support.</Note>} /></div>}
       </section>
 
