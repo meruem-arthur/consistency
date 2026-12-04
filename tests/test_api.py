@@ -92,3 +92,9 @@ def test_live_paystack_flow(c, monkeypatch):
     assert c.get(f"/api/payments/{p2['reference']}").json()["voucher"].startswith("CONS-")
 def test_momo_network_detection():
     assert [S.momo_provider(x) for x in ("0241234567", "0201234567", "0261234567", "0301234567")] == ["mtn", "vod", "atl", None]
+
+def test_db_url_cleaner():
+    from consistency.core import clean_db_url
+    good = "postgresql://u:p@ep-x-pooler.neon.tech/db?sslmode=require"
+    assert clean_db_url(f"psql '{good}'") == good and clean_db_url(f'"{good}"') == good
+    assert clean_db_url("postgres://u:p@h/db").startswith("postgresql://") and clean_db_url("").startswith("sqlite")
