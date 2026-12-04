@@ -60,7 +60,7 @@ export default function Portal() {
       <div className="relative mx-auto mb-3 grid h-20 w-20 place-items-center rounded-3xl bg-white/10 shadow-xl ring-1 ring-white/25 backdrop-blur"><Wifi size={42} className="text-cyan-200" /></div>
       <h1 className="relative text-3xl font-black tracking-[.2em]">CONSISTENCY</h1><p className="relative mt-1 text-cyan-200">Reliable Internet. Seamless Connection.</p>
     </header>
-    <main className="mx-auto -mt-12 max-w-xl space-y-4 px-4 pb-32">
+    <main className="relative z-10 mx-auto -mt-12 max-w-xl space-y-4 px-4 pb-32">
       <section className="rounded-3xl bg-white p-5 shadow-xl shadow-slate-900/10">
         <h2 className="flex items-center gap-2 text-lg font-bold"><Ticket size={20} className="text-brand" />I have a code</h2>
         <p className="mb-3 text-sm text-slate-500">Enter your voucher code to connect</p>
