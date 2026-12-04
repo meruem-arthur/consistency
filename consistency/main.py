@@ -10,7 +10,7 @@ from . import services as S
 from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(_):
-    if env("PAYMENT_MODE", "sandbox") == "live":
+    if is_live():
         for k in ("JWT_SECRET", "ADMIN_PASSWORD", "PAYSTACK_SECRET_KEY", "DATABASE_URL"):
             if not env(k): raise RuntimeError(f"{k} must be set in live mode")
     Base.metadata.create_all(engine); seed(); yield
@@ -70,7 +70,7 @@ class PayIn(BaseModel):
 def initiate(b: PayIn, db=Depends(get_db)):
     pkg = db.get(Package, b.package_id)
     if not pkg or not pkg.active: raise HTTPException(404, "Package unavailable")
-    live = env("PAYMENT_MODE", "sandbox") == "live"
+    live = is_live()
     net = b.network or S.momo_provider(b.phone)
     if live and not net: raise HTTPException(400, "Please choose your Mobile Money network")
     c = db.scalar(select(Customer).where(Customer.phone == b.phone)) or Customer(phone=b.phone)
@@ -96,7 +96,7 @@ def submit_otp(ref: str, b: Otp, db=Depends(get_db)):
 
 @app.post("/api/payments/webhook")
 async def webhook(req: Request, x_signature: str = Header(""), x_paystack_signature: str = Header(""), db=Depends(get_db)):
-    raw = await req.body(); live = env("PAYMENT_MODE", "sandbox") == "live"
+    raw = await req.body(); live = is_live()
     if live:
         if not S.valid_paystack_sig(raw, x_paystack_signature): raise HTTPException(401, "Bad signature")
         d = json.loads(raw); data = d.get("data") or {}; ref = data.get("reference"); key = f"{d.get('event')}:{data.get('id', ref)}"
@@ -114,9 +114,9 @@ async def webhook(req: Request, x_signature: str = Header(""), x_paystack_signat
 @app.post("/api/payments/sandbox/confirm/{ref}")
 def sandbox_confirm(ref: str, db=Depends(get_db)):
     """SANDBOX ONLY: stands in for the customer approving the MoMo prompt. Disabled in live mode."""
-    if env("PAYMENT_MODE", "sandbox") != "sandbox": raise HTTPException(404)
+    if is_live(): raise HTTPException(404, "Sandbox confirm is disabled: server is in live mode")
     p = db.scalar(select(Payment).where(Payment.reference == ref))
-    if not p: raise HTTPException(404)
+    if not p: raise HTTPException(404, "Payment not found on the server")
     p.gateway_status = "success"; S.settle(db, p, f"{ref}:sandbox-confirm", {"sandbox": True})
     return {"status": p.status}
 

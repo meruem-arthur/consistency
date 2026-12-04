@@ -5,6 +5,7 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 def env(k, d=""): return os.environ.get(k, d)
+def is_live(): return env("PAYMENT_MODE", "sandbox").strip().lower() == "live"
 def clean_db_url(u):
     """Tolerate pasted values like psql '...' and force the psycopg2 driver (newer SQLAlchemy defaults to psycopg3)."""
     m = re.search(r"postgres(?:ql)?(?:\+\w+)?://([^\s'\"]+)", u or "")

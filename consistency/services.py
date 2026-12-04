@@ -1,7 +1,7 @@
 import secrets, hmac, hashlib, json, httpx
 from datetime import timedelta
 from sqlalchemy import select
-from .core import env, utcnow
+from .core import env, utcnow, is_live
 from .models import *
 from .mikrotik import get_driver, RouterError
 
@@ -47,7 +47,7 @@ def valid_paystack_sig(raw, sig):
 
 def verify_with_gateway(p):
     """Server-side verification. Sandbox reads local state; live asks Paystack directly (never trusts the webhook body)."""
-    if env("PAYMENT_MODE", "sandbox") == "sandbox": return {"status": p.gateway_status or "pending", "amount": p.amount}
+    if not is_live(): return {"status": p.gateway_status or "pending", "amount": p.amount}
     try: data = _ps("GET", f"/transaction/verify/{p.reference}").get("data") or {}
     except Exception: return {"status": "pending", "amount": 0}
     st = {"success": "success", "failed": "failed", "abandoned": "failed", "reversed": "failed"}.get(data.get("status"), "pending")
