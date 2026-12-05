@@ -78,7 +78,9 @@ def verify_with_gateway(p):
     if p.provider == "sandbox": return {"status": p.gateway_status or "pending", "amount": p.amount}
     try: data = _ps("GET", f"/transaction/verify/{p.reference}", provider=p.provider).get("data") or {}
     except Exception: return {"status": "pending", "amount": 0}
-    st = {"success": "success", "failed": "failed", "abandoned": "failed", "reversed": "failed"}.get(data.get("status"), "pending")
+    # "abandoned"/"ongoing"/"pending"/etc. mean the customer has not finished yet (e.g. still has to enter the OTP or approve),
+    # so they stay pending; the 15-minute timeout in settle() ends payments that are never completed.
+    st = {"success": "success", "failed": "failed", "reversed": "failed"}.get(data.get("status"), "pending")
     if st == "success" and data.get("currency") != "GHS": st = "failed"
     return {"status": st, "amount": (data.get("amount") or 0) / 100}
 

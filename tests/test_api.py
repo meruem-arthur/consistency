@@ -176,3 +176,18 @@ def test_paystack_customer_email_is_valid(monkeypatch):
         S.paystack_charge(P, "0244139665", "mtn")
         assert re.fullmatch(r"0244139665@[a-z0-9.-]+\.[a-z]{2,}", seen["email"]), seen["email"]
     assert seen["email"] == "0244139665@shop.example.org" and ".wifi" not in seen["email"]
+
+def test_unfinished_paystack_payment_is_not_marked_failed(c, H, monkeypatch):
+    """Paystack reports 'abandoned' while the customer still has to enter the OTP / approve: must stay pending, then settle on success."""
+    monkeypatch.setenv("PAYMENT_MODE", "live"); monkeypatch.setenv("PAYSTACK_SECRET_KEY", "sk_test_x")
+    monkeypatch.setattr(S, "paystack_charge", lambda p, ph, net: {"ok": True, "state": "send_otp", "message": "Enter OTP"})
+    r = buy_new(c); ref = r["reference"]; assert r["state"] == "send_otp"
+    pkg_price = c.get("/api/packages").json()[0]["price"]
+    for waiting in ("abandoned", "ongoing", "pending", "processing"):
+        monkeypatch.setattr(S, "_ps", lambda m, path, provider="paystack", w=waiting, **kw: {"status": True, "data": {"status": w, "currency": "GHS", "amount": 0}})
+        s = c.get(f"/api/payments/{ref}").json(); assert s["status"] == "pending" and s["voucher"] is None, (waiting, s)
+    monkeypatch.setattr(S, "_ps", lambda m, path, provider="paystack", **kw: {"status": True, "data": {"status": "success", "currency": "GHS", "amount": int(round(pkg_price * 100))}})
+    s = c.get(f"/api/payments/{ref}").json(); assert s["status"] == "success" and s["voucher"]
+    # a genuine failure is still final
+    r2 = buy_new(c); monkeypatch.setattr(S, "_ps", lambda m, path, provider="paystack", **kw: {"status": True, "data": {"status": "failed", "currency": "GHS", "amount": 0}})
+    assert c.get(f"/api/payments/{r2['reference']}").json()["status"] == "failed"
