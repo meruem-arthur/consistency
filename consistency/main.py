@@ -96,7 +96,7 @@ class Otp(BaseModel): otp: str = Field(min_length=3, max_length=10)
 def submit_otp(ref: str, b: Otp, db=Depends(get_db)):
     p = db.scalar(select(Payment).where(Payment.reference == ref))
     if not p or not p.provider.startswith("paystack") or p.status != "pending": raise HTTPException(404)
-    r = S.paystack_otp(ref, b.otp, p.provider); return {"state": r["state"], "message": r["message"]}
+    r = S.paystack_otp(ref, b.otp.strip(), p.provider); return {"ok": r["ok"], "state": r["state"], "message": r["message"]}
 
 @app.post("/api/payments/webhook")
 async def webhook(req: Request, x_signature: str = Header(""), x_paystack_signature: str = Header(""), db=Depends(get_db)):

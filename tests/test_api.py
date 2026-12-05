@@ -199,3 +199,15 @@ def test_failure_reason_is_recorded_and_returned(c, monkeypatch):
     monkeypatch.setattr(S, "_ps", lambda m, path, provider="paystack", **kw: {"status": True, "data": {"status": "failed", "gateway_response": "Insufficient funds", "currency": "GHS", "amount": 0}})
     s = c.get(f"/api/payments/{ref}").json(); assert s["status"] == "failed" and s["reason"] == "Insufficient funds"
     assert c.get(f"/api/payments/{ref}").json()["reason"] == "Insufficient funds"   # stable on later checks
+
+def test_wrong_otp_lets_the_customer_retry(c, monkeypatch):
+    monkeypatch.setenv("PAYMENT_MODE", "live"); monkeypatch.setenv("PAYSTACK_SECRET_KEY", "sk_test_x")
+    monkeypatch.setattr(S, "paystack_charge", lambda p, ph, net: {"ok": True, "state": "send_otp", "message": "Enter the code"})
+    ref = buy_new(c)["reference"]
+    sent = []
+    def fake_otp(r, otp, provider="paystack"):
+        sent.append(otp)
+        return {"ok": False, "state": "error", "message": "Invalid OTP"} if otp != "123456" else {"ok": True, "state": "pay_offline", "message": "Approve"}
+    monkeypatch.setattr(S, "paystack_otp", fake_otp)
+    bad = c.post(f"/api/payments/{ref}/otp", json={"otp": "000000"}).json(); assert bad["ok"] is False and bad["message"] == "Invalid OTP"
+    good = c.post(f"/api/payments/{ref}/otp", json={"otp": " 123456 "}).json(); assert good["ok"] is True and sent[-1] == "123456"
