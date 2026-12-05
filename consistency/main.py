@@ -131,7 +131,8 @@ def payment_status(ref: str, db=Depends(get_db)):
     if not p: raise HTTPException(404)
     if p.status == "pending" and p.provider.startswith("paystack"): S.settle(db, p, None, {})
     v = db.scalar(select(Voucher).where(Voucher.payment_id == p.id)) if p.status == "success" else None
-    return {"status": p.status, "voucher": v.code if v else None, "voucher_status": v.status if v else None}
+    return {"status": p.status, "voucher": v.code if v else None, "voucher_status": v.status if v else None,
+            "reason": S.failure_reason(db, p) if p.status in ("failed", "cancelled") else ""}
 
 class Redeem(BaseModel): code: str
 @app.post("/api/vouchers/redeem")

@@ -191,3 +191,11 @@ def test_unfinished_paystack_payment_is_not_marked_failed(c, H, monkeypatch):
     # a genuine failure is still final
     r2 = buy_new(c); monkeypatch.setattr(S, "_ps", lambda m, path, provider="paystack", **kw: {"status": True, "data": {"status": "failed", "currency": "GHS", "amount": 0}})
     assert c.get(f"/api/payments/{r2['reference']}").json()["status"] == "failed"
+
+def test_failure_reason_is_recorded_and_returned(c, monkeypatch):
+    monkeypatch.setenv("PAYMENT_MODE", "live"); monkeypatch.setenv("PAYSTACK_SECRET_KEY", "sk_test_x")
+    monkeypatch.setattr(S, "paystack_charge", lambda p, ph, net: {"ok": True, "state": "pay_offline", "message": "Approve"})
+    ref = buy_new(c)["reference"]
+    monkeypatch.setattr(S, "_ps", lambda m, path, provider="paystack", **kw: {"status": True, "data": {"status": "failed", "gateway_response": "Insufficient funds", "currency": "GHS", "amount": 0}})
+    s = c.get(f"/api/payments/{ref}").json(); assert s["status"] == "failed" and s["reason"] == "Insufficient funds"
+    assert c.get(f"/api/payments/{ref}").json()["reason"] == "Insufficient funds"   # stable on later checks

@@ -28,7 +28,7 @@ export default function Portal() {
     try {
       const s = await api(`/api/payments/${r}`);
       if (s.status === "success" && s.voucher) { setPay({ done: s }); setCode(s.voucher); return; }
-      if (["failed", "cancelled"].includes(s.status)) { setPay({ fail: `Payment ${s.status}. Nothing was issued. Please try again.` }); return; }
+      if (["failed", "cancelled"].includes(s.status)) { setPay({ fail: `Payment ${s.status}${s.reason ? ": " + s.reason : ""}. Nothing was issued. Please try again.` }); return; }
     } catch {}
     if (n < 60) setTimeout(() => poll(r, n + 1), 3000); else setPay({ fail: "Payment timed out. If you were charged, paste your reference below." });
   }
