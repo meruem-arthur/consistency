@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 def env(k, d=""): return os.environ.get(k, d)
 def base_mode(): return env("PAYMENT_MODE", "sandbox").strip().lower()
+def router_mode(): return env("MIKROTIK_MODE", "simulator").strip().lower()
 def switch_enabled(): return env("ALLOW_MODE_SWITCH").strip().lower() in ("1", "true", "yes")
 def clean_db_url(u):
     """Tolerate pasted values like psql '...' and force the psycopg2 driver (newer SQLAlchemy defaults to psycopg3)."""

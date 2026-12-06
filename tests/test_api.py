@@ -211,3 +211,74 @@ def test_wrong_otp_lets_the_customer_retry(c, monkeypatch):
     monkeypatch.setattr(S, "paystack_otp", fake_otp)
     bad = c.post(f"/api/payments/{ref}/otp", json={"otp": "000000"}).json(); assert bad["ok"] is False and bad["message"] == "Invalid OTP"
     good = c.post(f"/api/payments/{ref}/otp", json={"otp": " 123456 "}).json(); assert good["ok"] is True and sent[-1] == "123456"
+
+# ---- router-pull mode ----
+TOKEN = "t" * 32
+@pytest.fixture
+def pull(monkeypatch):
+    monkeypatch.setenv("MIKROTIK_MODE", "pull"); monkeypatch.setenv("ROUTER_SYNC_TOKEN", TOKEN)
+
+def test_uptime_format():
+    from consistency.router_sync import uptime
+    assert [uptime(m) for m in (1440, 10080, 43200, 90, 45, 1500, 0)] == ["1d", "7d", "30d", "1h30m", "45m", "1d1h", "1m"]
+
+def test_sync_requires_pull_mode_and_token(c, monkeypatch):
+    assert c.get("/api/router/sync").status_code == 404                      # simulator mode: endpoint hidden
+    monkeypatch.setenv("MIKROTIK_MODE", "pull"); monkeypatch.setenv("ROUTER_SYNC_TOKEN", TOKEN)
+    assert c.get("/api/router/sync").status_code == 401
+    assert c.get("/api/router/sync", headers={"X-Router-Token": "wrong"}).status_code == 401
+    r = c.get("/api/router/sync", headers={"X-Router-Token": TOKEN}); assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+
+def test_paid_voucher_reaches_router_and_revoke_removes_it(c, H, pull):
+    p = buy_new(c); c.post(f"/api/payments/sandbox/confirm/{p['reference']}")
+    code = c.get(f"/api/payments/{p['reference']}").json()["voucher"]
+    pk = c.get("/api/packages").json()[0]
+    script = c.get("/api/router/sync", headers={"X-Router-Token": TOKEN}).text
+    assert f'/ip hotspot user add name="{code}" password="{code}"' in script and 'comment="consistency"' in script
+    assert f'limit-uptime={__import__("consistency.router_sync", fromlist=["x"]).uptime(pk["duration_minutes"])}' in script
+    assert f'user remove [find where name="{code}"' not in script
+    vid = next(v["id"] for v in c.get("/api/admin/vouchers", headers=H).json() if v["code"] == code)
+    assert c.post(f"/api/admin/vouchers/{vid}/revoke", headers=H).status_code == 200
+    script = c.get("/api/router/sync", headers={"X-Router-Token": TOKEN}).text
+    assert f'/ip hotspot user remove [find where name="{code}" comment="consistency"]' in script
+    assert f'/ip hotspot user add name="{code}"' not in script                  # no longer added
+
+def test_script_cannot_be_injected(c, pull, monkeypatch):
+    from consistency.models import Voucher
+    from consistency import router_sync as RS
+    evil = ['CONS-AAAA-BBBB"; /system reset-configuration; "', 'x"\n/user add name=h4x group=full', 'CONS-aaaa-bbbb', 'CONS-AAAA-BBB0']
+    pkg = c.get("/api/packages").json()[0]
+    with SessionLocal() as db:
+        ids = []
+        for i, code in enumerate(evil):
+            v = Voucher(code=code[:20], package_id=pkg["id"], status="active"); db.add(v); db.flush(); ids.append(v.id)
+        db.commit()
+        monkeypatch.setenv("ROUTER_HOTSPOT_PROFILE", 'default"; /system reset-configuration; "')   # unsafe profile name falls back
+        script = RS.build_script(db)
+        for v in db.query(Voucher).filter(Voucher.id.in_(ids)).all(): db.delete(v)
+        db.commit()
+    assert "reset-configuration" not in script and "h4x" not in script
+    assert 'profile="default"' in script or "hotspot user add" not in script
+
+def test_router_checkin_and_setup_script(c, H, pull):
+    assert c.get("/api/admin/router/setup").status_code == 401
+    s = c.get("/api/admin/router/setup", headers={**H, "x-forwarded-host": "shop.example.org"}).json()
+    assert s["ready"] and "https://shop.example.org/api/router/sync" in s["script"] and TOKEN in s["script"] and "check-certificate=yes" in s["script"]
+    assert s["script"].count("{") == s["script"].count("}") and 'on-error={ :log warning "consistency sync failed" }' in s["script"]
+    assert "$" not in s["script"]                                                # nothing the terminal could expand while pasting
+    rid = c.post("/api/admin/routers", headers=H, json={"name": "R1", "host": ""}).json()["id"]
+    from consistency.models import AppSetting
+    with SessionLocal() as db:                                                   # forget any earlier check-in
+        row = db.get(AppSetting, "router_last_sync")
+        if row: db.delete(row); db.commit()
+    first = c.post(f"/api/admin/routers/{rid}/test", headers=H).json(); assert first["ok"] is False and "not checked in yet" in first["error"]
+    c.get("/api/router/sync", headers={"X-Router-Token": TOKEN})
+    t = c.post(f"/api/admin/routers/{rid}/test", headers=H).json(); assert t["ok"] is True and t["age_seconds"] < 120
+
+def test_pull_mode_startup_checks(monkeypatch):
+    monkeypatch.setenv("MIKROTIK_MODE", "pul")
+    with pytest.raises(RuntimeError, match="MIKROTIK_MODE"):
+        with TestClient(app): pass
+    monkeypatch.setenv("MIKROTIK_MODE", "pull"); monkeypatch.setenv("ROUTER_SYNC_TOKEN", "short")
+    with pytest.raises(RuntimeError, match="ROUTER_SYNC_TOKEN"):
+        with TestClient(app): pass

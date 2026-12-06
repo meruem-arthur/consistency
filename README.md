@@ -32,3 +32,17 @@ Vouchers are never issued from a webhook body or frontend claim alone. `PAYMENT_
 - MikroTik: simulator only; the RouterOS REST driver is untested. Starlink CGNAT means a cloud backend cannot reach the router directly: use a WireGuard/Cloudflare tunnel.
 - No Alembic migrations, no global rate limiting (only a per-phone pending-payment cap), no Telecel-specific voucher flow, no analytics beyond 7-day revenue.
 - Walled garden: allow your Vercel domain, api.paystack.co and Paystack checkout domains in the MikroTik hotspot.
+
+
+## Router-pull mode (behind Starlink / CGNAT)
+
+Vercel cannot reach a router that has no public address, so in this mode the **router calls your site** instead.
+Every 30 seconds it downloads `/api/router/sync` (a short RouterOS script) and adds or removes hotspot users to match your vouchers.
+
+1. In the server environment set `MIKROTIK_MODE=pull` and `ROUTER_SYNC_TOKEN` (random, 24+ chars), then redeploy.
+2. Admin > Routers > **Setup script**: copy it and paste it once into the MikroTik terminal.
+3. The router must trust your site's certificate (the script uses `check-certificate=yes`, which matters because the router runs what it downloads). RouterOS does not ship with Let's Encrypt's root: import it once (`/certificate import`) if `/tool fetch` reports a certificate error.
+4. Admin > Routers > **Test connection** shows when the router last checked in.
+
+Only vouchers made by this app are touched on the router (they are tagged `comment="consistency"`). A voucher works on the router within about 30 seconds of payment.
+To try it without the client's hardware, run MikroTik's free CHR image in VirtualBox.
