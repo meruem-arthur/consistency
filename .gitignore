@@ -10,3 +10,4 @@ web/out/
 web/next-env.d.ts
 .vercel
 .env*
+.ruff_cache

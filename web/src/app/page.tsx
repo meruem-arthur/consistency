@@ -177,7 +177,7 @@ export default function Portal() {
 
   return (
     <>
-      <header className="relative overflow-hidden bg-gradient-to-br from-navy via-navy2 to-cyan-800 px-4 pb-20 pt-10 text-center text-white">
+      <header className="relative overflow-hidden bg-linear-to-br from-navy via-navy2 to-cyan-800 px-4 pb-20 pt-10 text-center text-white">
         <div className="pointer-events-none absolute -left-10 top-0 h-56 w-56 rounded-full bg-aqua/20 blur-3xl" />
         <div className="pointer-events-none absolute -right-10 bottom-0 h-56 w-56 rounded-full bg-brand/30 blur-3xl" />
         <div className="relative mx-auto mb-3 grid h-20 w-20 place-items-center rounded-3xl bg-white/10 shadow-xl ring-1 ring-white/25 backdrop-blur">

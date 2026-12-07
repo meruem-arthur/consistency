@@ -1,34 +1,67 @@
 import httpx
+
 from .core import env
+
 
 class RouterError(Exception): ...
 
+
 class SimulatorDriver:
     simulated = True
-    def __init__(self): self.users = {}
-    def create_user(self, code, minutes, pkg): self.users[code] = minutes; return True
-    def remove_user(self, code): self.users.pop(code, None)
-    def test(self): return {"ok": True, "simulated": True}
+
+    def __init__(self):
+        self.users = {}
+
+    def create_user(self, code, minutes, pkg):
+        self.users[code] = minutes
+        return True
+
+    def remove_user(self, code):
+        self.users.pop(code, None)
+
+    def test(self):
+        return {"ok": True, "simulated": True}
+
 
 class RouterOSDriver:
     """Real RouterOS v7 REST API (/rest/ip/hotspot/user)."""
+
     simulated = False
+
     def __init__(self):
         s = "https" if env("MIKROTIK_USE_SSL", "true") == "true" else "http"
-        self.base = f"{s}://{env('MIKROTIK_HOST')}:{env('MIKROTIK_PORT','443')}/rest"
+        self.base = f"{s}://{env('MIKROTIK_HOST')}:{env('MIKROTIK_PORT', '443')}/rest"
         self.auth = (env("MIKROTIK_USERNAME"), env("MIKROTIK_PASSWORD"))
+
     def _req(self, m, path, **kw):
         try:
-            r = httpx.request(m, self.base + path, auth=self.auth, timeout=8, verify=False, **kw)
-            r.raise_for_status(); return r
-        except Exception as e: raise RouterError(str(e))
+            r = httpx.request(
+                m, self.base + path, auth=self.auth, timeout=8, verify=False, **kw
+            )
+            r.raise_for_status()
+            return r
+        except Exception as e:
+            raise RouterError(str(e))
+
     def create_user(self, code, minutes, pkg):
-        self._req("PUT", "/ip/hotspot/user", json={"name": code, "password": code, "limit-uptime": f"{minutes}m"}); return True
+        self._req(
+            "PUT",
+            "/ip/hotspot/user",
+            json={"name": code, "password": code, "limit-uptime": f"{minutes}m"},
+        )
+        return True
+
     def remove_user(self, code):
         for u in self._req("GET", "/ip/hotspot/user", params={"name": code}).json():
             self._req("DELETE", f"/ip/hotspot/user/{u['.id']}")
-    def test(self): self._req("GET", "/system/resource"); return {"ok": True, "simulated": False}
+
+    def test(self):
+        self._req("GET", "/system/resource")
+        return {"ok": True, "simulated": False}
+
 
 _sim = SimulatorDriver()
+
+
 def get_driver():
     return RouterOSDriver() if env("MIKROTIK_MODE", "simulator") == "live" else _sim
