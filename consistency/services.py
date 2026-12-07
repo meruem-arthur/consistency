@@ -226,28 +226,24 @@ def valid_paystack_sig(raw, sig):
 
 def verify_with_gateway(p):
     """Server-side verification. Sandbox reads local state; live asks Paystack directly (never trusts the webhook body)."""
-    if p.provider == "sandbox":
-        return {"status": p.gateway_status or "pending", "amount": p.amount}
-    try:
-        data = (
-            _ps("GET", f"/transaction/verify/{p.reference}", provider=p.provider).get(
-                "data"
-            )
-            or {}
-        )
-    except Exception:
-        return {"status": "pending", "amount": 0}
-    st = {
-        "success": "success",
-        "failed": "failed",
-        "abandoned": "failed",
-        "reversed": "failed",
-    }.get(data.get("status"), "pending")
-    if st == "success" and data.get("currency") != "GHS":
-        st = "failed"
-    return {"status": st, "amount": (data.get("amount") or 0) / 100}
+    if p.provider == "sandbox": return {"status": p.gateway_status or "pending", "amount": p.amount}
+    try: data = _ps("GET", f"/transaction/verify/{p.reference}", provider=p.provider).get("data") or {}
+    except Exception: return {"status": "pending", "amount": 0}
+    # "abandoned"/"ongoing"/"pending"/etc. mean the customer has not finished yet (e.g. still has to enter the OTP or approve),
+    # so they stay pending; the 15-minute timeout in settle() ends payments that are never completed.
+    st = {"success": "success", "failed": "failed", "reversed": "failed"}.get(data.get("status"), "pending")
+    reason = str(data.get("gateway_response") or "")[:120]
+    if st == "success" and data.get("currency") != "GHS": st, reason = "failed", f"Wrong currency ({data.get('currency')})"
+    return {"status": st, "amount": (data.get("amount") or 0) / 100, "reason": reason, "gateway_status": data.get("status")}
 
-
+def _note_final(db, p, reason, gateway_status=None):
+    """Remember why a payment ended, so the customer and the operator can see it instead of a bare 'failed'."""
+    k = f"{p.reference}:final"
+    if not db.scalar(select(PaymentEvent).where(PaymentEvent.event_key == k)):
+        db.add(PaymentEvent(event_key=k, payment_id=p.id, payload={"reason": reason or "", "gateway_status": gateway_status}))
+def failure_reason(db, p):
+    e = db.scalar(select(PaymentEvent).where(PaymentEvent.event_key == f"{p.reference}:final"))
+    return (e.payload or {}).get("reason", "") if e else ""
 def settle(db, p, key, payload):
     """Idempotent. Voucher only after gateway-verified success and matching amount."""
     if key:
@@ -264,18 +260,10 @@ def settle(db, p, key, payload):
                 v = create_voucher(db, p.package, p.customer.phone, p.id)
                 provision(db, v)
         else:
-            p.status = "failed"
-            db.add(
-                PaymentEvent(
-                    event_key=f"{p.reference}:amount-mismatch",
-                    payment_id=p.id,
-                    payload={"paid": g["amount"], "expected": p.package.price},
-                )
-            )
-    elif g["status"] in ("failed", "cancelled"):
-        p.status = g["status"]
-    elif utcnow() - p.created_at > timedelta(minutes=15):
-        p.status = "timeout"
+            p.status = "failed"; db.add(PaymentEvent(event_key=f"{p.reference}:amount-mismatch", payment_id=p.id, payload={"paid": g["amount"], "expected": p.package.price}))
+            _note_final(db, p, "Amount paid did not match the package price")
+    elif g["status"] in ("failed", "cancelled"): p.status = g["status"]; _note_final(db, p, g.get("reason"), g.get("gateway_status"))
+    elif utcnow() - p.created_at > timedelta(minutes=15): p.status = "timeout"
     return p
 
 

@@ -4,20 +4,25 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
 from . import services as S
 from .core import *
 from .models import *
+from . import services as S
+from . import router_sync as RS
 
 
 @asynccontextmanager
 async def lifespan(_):
     if base_mode() not in ("sandbox", "live"):
-        raise RuntimeError(
-            f"PAYMENT_MODE must be exactly 'sandbox' or 'live' (got '{env('PAYMENT_MODE')}'). Fix it in the server environment variables and redeploy."
-        )
+        raise RuntimeError(f"PAYMENT_MODE must be exactly 'sandbox' or 'live' (got '{env('PAYMENT_MODE')}'). Fix it in the server environment variables and redeploy.")
+    if router_mode() not in ("simulator", "live", "pull"):
+        raise RuntimeError(f"MIKROTIK_MODE must be 'simulator', 'live' or 'pull' (got '{env('MIKROTIK_MODE')}'). Fix it in the server environment variables and redeploy.")
+    if router_mode() == "pull" and len(env("ROUTER_SYNC_TOKEN")) < 24:
+        raise RuntimeError("MIKROTIK_MODE=pull needs ROUTER_SYNC_TOKEN: a random secret of at least 24 characters.")
     if base_mode() == "live":
         for k in (
             "JWT_SECRET",
@@ -221,11 +226,8 @@ class Otp(BaseModel):
 @app.post("/api/payments/{ref}/otp")
 def submit_otp(ref: str, b: Otp, db=Depends(get_db)):
     p = db.scalar(select(Payment).where(Payment.reference == ref))
-    if not p or not p.provider.startswith("paystack") or p.status != "pending":
-        raise HTTPException(404)
-    r = S.paystack_otp(ref, b.otp, p.provider)
-    return {"state": r["state"], "message": r["message"]}
-
+    if not p or not p.provider.startswith("paystack") or p.status != "pending": raise HTTPException(404)
+    r = S.paystack_otp(ref, b.otp.strip(), p.provider); return {"ok": r["ok"], "state": r["state"], "message": r["message"]}
 
 @app.post("/api/payments/webhook")
 async def webhook(
@@ -280,25 +282,11 @@ def sandbox_confirm(ref: str, db=Depends(get_db)):
 @app.get("/api/payments/{ref}")
 def payment_status(ref: str, db=Depends(get_db)):
     p = db.scalar(select(Payment).where(Payment.reference == ref))
-    if not p:
-        raise HTTPException(404)
-    if p.status == "pending" and p.provider.startswith("paystack"):
-        S.settle(db, p, None, {})
-    v = (
-        db.scalar(select(Voucher).where(Voucher.payment_id == p.id))
-        if p.status == "success"
-        else None
-    )
-    return {
-        "status": p.status,
-        "voucher": v.code if v else None,
-        "voucher_status": v.status if v else None,
-    }
-
-
-class Redeem(BaseModel):
-    code: str
-
+    if not p: raise HTTPException(404)
+    if p.status == "pending" and p.provider.startswith("paystack"): S.settle(db, p, None, {})
+    v = db.scalar(select(Voucher).where(Voucher.payment_id == p.id)) if p.status == "success" else None
+    return {"status": p.status, "voucher": v.code if v else None, "voucher_status": v.status if v else None,
+            "reason": S.failure_reason(db, p) if p.status in ("failed", "cancelled") else ""}
 
 @app.post("/api/vouchers/redeem")
 def redeem_voucher(b: Redeem, db=Depends(get_db)):
@@ -369,24 +357,10 @@ def vstate(vid: int, action: str, db=Depends(get_db), who=Depends(admin)):
 @app.get("/api/admin/overview")
 def overview(db=Depends(get_db), _=Depends(admin)):
     cnt = lambda m, *w: db.scalar(select(func.count()).select_from(m).where(*w)) or 0
-    return {
-        "revenue": db.scalar(
-            select(func.coalesce(func.sum(Payment.amount), 0)).where(
-                Payment.status == "success"
-            )
-        ),
-        "payments": {
-            s: cnt(Payment, Payment.status == s)
-            for s in ("success", "pending", "failed", "cancelled")
-        },
-        "vouchers": {
-            s: cnt(Voucher, Voucher.status == s)
-            for s in ("active", "used", "expired", "revoked")
-        },
-        "payment_mode": S.get_mode(db),
-        "router_mode": env("MIKROTIK_MODE", "simulator"),
-    }
-
+    return {"revenue": db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status == "success")),
+            "payments": {s: cnt(Payment, Payment.status == s) for s in ("success", "pending", "failed", "cancelled")},
+            "vouchers": {s: cnt(Voucher, Voucher.status == s) for s in ("active", "used", "expired", "revoked")},
+            "payment_mode": S.get_mode(db), "router_mode": router_mode()}
 
 # ---- admin reporting & routers ----
 from .mikrotik import get_driver as _drv
@@ -524,17 +498,9 @@ class RouterIn(BaseModel):
 
 @app.get("/api/admin/routers")
 def routers(db=Depends(get_db), _=Depends(admin)):
-    return [
-        {
-            "id": r.id,
-            "name": r.name,
-            "host": r.host,
-            "mode": env("MIKROTIK_MODE", "simulator"),
-        }
-        for r in db.scalars(select(Router))
-    ]
-
-
+    ls = RS.last_sync(db) if router_mode() == "pull" else None
+    age = int((utcnow() - ls).total_seconds()) if ls else None
+    return [{"id": r.id, "name": r.name, "host": r.host, "mode": router_mode(), "age_seconds": age} for r in db.scalars(select(Router))]
 @app.post("/api/admin/routers", status_code=201)
 def add_router(b: RouterIn, db=Depends(get_db), who=Depends(admin)):
     r = Router(name=b.name, host=b.host)
@@ -545,8 +511,25 @@ def add_router(b: RouterIn, db=Depends(get_db), who=Depends(admin)):
 
 
 @app.post("/api/admin/routers/{rid}/test")
-def test_router(rid: int, _=Depends(admin)):
-    try:
-        return _drv().test()
-    except Exception as e:
-        return {"ok": False, "simulated": False, "error": str(e)}
+def test_router(rid: int, db=Depends(get_db), _=Depends(admin)):
+    if router_mode() == "pull":
+        ls = RS.last_sync(db); age = int((utcnow() - ls).total_seconds()) if ls else None
+        ok = age is not None and age < 120
+        return {"ok": ok, "simulated": False, "mode": "pull", "age_seconds": age,
+                **({} if ok else {"error": "The router has not checked in during the last 2 minutes" if ls else "The router has not checked in yet. Paste the setup script into the router."})}
+    try: return _drv().test()
+    except Exception as e: return {"ok": False, "simulated": False, "error": str(e)}
+
+# ---- router-pull sync (used by the MikroTik itself) ----
+@app.get("/api/router/sync", response_class=PlainTextResponse)
+def router_sync(req: Request, db=Depends(get_db)):
+    tok = env("ROUTER_SYNC_TOKEN")
+    if router_mode() != "pull" or not tok: raise HTTPException(404)
+    if not hmac.compare_digest(req.headers.get("x-router-token", "").encode(), tok.encode()): raise HTTPException(401, "Bad token")
+    RS.touch(db); return PlainTextResponse(RS.build_script(db))
+@app.get("/api/admin/router/setup")
+def router_setup(req: Request, db=Depends(get_db), who=Depends(admin)):
+    ready = router_mode() == "pull" and len(env("ROUTER_SYNC_TOKEN")) >= 24
+    base = env("PUBLIC_URL").strip().rstrip("/") or "https://" + (req.headers.get("x-forwarded-host") or req.headers.get("host", ""))
+    if ready: db.add(AuditLog(actor=who, action="router.setup_view", detail=""))
+    return {"mode": router_mode(), "ready": ready, "script": RS.setup_script(base) if ready else "", "interval_seconds": RS.INTERVAL}

@@ -60,8 +60,14 @@ class RouterOSDriver:
         return {"ok": True, "simulated": False}
 
 
-_sim = SimulatorDriver()
+class PullDriver:
+    """Router-pull mode: nothing is pushed. The router fetches /api/router/sync on a schedule and applies vouchers itself."""
+    simulated = False
+    def create_user(self, code, minutes, pkg): return True
+    def remove_user(self, code): return None
+    def test(self): return {"ok": True, "simulated": False, "mode": "pull"}
 
-
+_sim, _pull = SimulatorDriver(), PullDriver()
 def get_driver():
-    return RouterOSDriver() if env("MIKROTIK_MODE", "simulator") == "live" else _sim
+    m = env("MIKROTIK_MODE", "simulator").strip().lower()
+    return RouterOSDriver() if m == "live" else _pull if m == "pull" else _sim

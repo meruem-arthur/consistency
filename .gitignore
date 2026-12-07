@@ -8,6 +8,6 @@ __pycache__/
 web/.next/
 web/out/
 web/next-env.d.ts
-.vercel
-.env*
-.ruff_cache
+.env.local
+.env.production
+.ruff_cache/

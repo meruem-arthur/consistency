@@ -106,15 +106,24 @@ function Simple({ T, path, cols, row, empty }: any) {
 }
 
 function Routers({ T, toast }: any) {
-  const [r, setR] = useState<any[] | null>(null), [n, setN] = useState(""), [h, setH] = useState(""), [res, setRes] = useState<any>({});
+  const [r, setR] = useState<any[] | null>(null), [n, setN] = useState(""), [h, setH] = useState(""), [res, setRes] = useState<any>({}), [setup, setSetup] = useState<any>(null);
   const load = useCallback(() => api("/api/admin/routers", { token: T }).then(setR), [T]);
   useEffect(() => { load(); }, [load]);
   return (<div className="space-y-4"><Panel title="Routers">{!r ? <Empty t="Loading…" /> : r.length === 0 ? <Empty t="No routers registered." /> : <div className="grid gap-3 sm:grid-cols-2">{r.map((x) => (
-    <div key={x.id} className="rounded-xl border border-line bg-ink/60 p-4"><div className="flex justify-between"><b>{x.name}</b><Pill s={x.mode === "simulator" ? "pending" : "active"} /></div><div className="text-sm text-slate-400">{x.host || "no host"} · {x.mode}</div>
+    <div key={x.id} className="rounded-xl border border-line bg-ink/60 p-4"><div className="flex justify-between"><b>{x.name}</b><Pill s={x.mode === "simulator" ? "pending" : "active"} /></div><div className="text-sm text-slate-400">{x.host || "no host"} · {x.mode}{x.mode === "pull" && ` · last contact ${x.age_seconds == null ? "never" : x.age_seconds < 90 ? x.age_seconds + "s ago" : Math.round(x.age_seconds / 60) + " min ago"}`}</div>
       <Btn sm className="mt-3" onClick={async () => setRes({ ...res, [x.id]: await api(`/api/admin/routers/${x.id}/test`, { method: "POST", token: T }) })}>Test connection</Btn>
-      {res[x.id] && <div className={`mt-2 rounded-lg px-3 py-2 text-sm ${res[x.id].ok ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{res[x.id].ok ? "Reachable" : "Failed: " + res[x.id].error}{res[x.id].simulated && " (SIMULATED: no real router contacted)"}</div>}</div>))}</div>}</Panel>
+      {x.mode === "pull" && <Btn sm className="ml-2 mt-3" onClick={async () => { try { setSetup(await api("/api/admin/router/setup", { token: T })); } catch (e: any) { toast(e.message, true); } }}>Setup script</Btn>}
+      {res[x.id] && <div className={`mt-2 rounded-lg px-3 py-2 text-sm ${res[x.id].ok ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{res[x.id].ok ? (res[x.id].mode === "pull" ? `Router checked in ${res[x.id].age_seconds}s ago` : "Reachable") : "Failed: " + res[x.id].error}{res[x.id].simulated && " (SIMULATED: no real router contacted)"}</div>}</div>))}</div>}</Panel>
     <Panel title="Add router"><div className="flex flex-wrap gap-2"><input className="field !w-auto flex-1" placeholder="Name" value={n} onChange={(e) => setN(e.target.value)} /><input className="field !w-auto flex-1" placeholder="Host / IP" value={h} onChange={(e) => setH(e.target.value)} />
-      <Btn v="cyan" onClick={async () => { try { await api("/api/admin/routers", { method: "POST", token: T, body: JSON.stringify({ name: n, host: h }) }); setN(""); setH(""); toast("Router added"); load(); } catch (x: any) { toast(x.message, true); } }}>Add</Btn></div></Panel></div>);
+      <Btn v="cyan" onClick={async () => { try { await api("/api/admin/routers", { method: "POST", token: T, body: JSON.stringify({ name: n, host: h }) }); setN(""); setH(""); toast("Router added"); load(); } catch (x: any) { toast(x.message, true); } }}>Add</Btn></div></Panel>
+    {setup && <Modal title="Router setup script" onClose={() => setSetup(null)}>
+      {setup.ready ? <>
+        <p className="mb-2 text-sm text-slate-300">Paste this once into the MikroTik terminal. The router will then check in every {setup.interval_seconds} seconds.</p>
+        <textarea readOnly className="field h-56 font-mono text-xs" value={setup.script} onFocus={(e) => e.target.select()} />
+        <div className="mt-3 flex gap-2"><Btn v="cyan" onClick={async () => { try { await navigator.clipboard.writeText(setup.script); toast("Copied"); } catch { toast("Select the text and copy it manually", true); } }}>Copy</Btn><Btn v="ghost" onClick={() => setSetup(null)}>Close</Btn></div>
+        <p className="mt-3 text-xs text-amber-400">This script contains your router secret. Don&apos;t share it.</p></>
+        : <p className="text-slate-300">Router-pull is not enabled. In your server environment set MIKROTIK_MODE=pull and ROUTER_SYNC_TOKEN (a random secret of 24 or more characters), then redeploy.</p>}
+    </Modal>}</div>);
 }
 
 function Transactions({ T, toast }: any) {

@@ -85,23 +85,10 @@ export default function Portal() {
   async function poll(r: string, n = 0) {
     try {
       const s = await api(`/api/payments/${r}`);
-      if (s.status === "success" && s.voucher) {
-        setPay({ done: s });
-        setCode(s.voucher);
-        return;
-      }
-      if (["failed", "cancelled"].includes(s.status)) {
-        setPay({
-          fail: `Payment ${s.status}. Nothing was issued. Please try again.`,
-        });
-        return;
-      }
+      if (s.status === "success" && s.voucher) { setPay({ done: s }); setCode(s.voucher); return; }
+      if (["failed", "cancelled"].includes(s.status)) { setPay({ fail: `Payment ${s.status}${s.reason ? ": " + s.reason : ""}. Nothing was issued. Please try again.` }); return; }
     } catch {}
-    if (n < 60) setTimeout(() => poll(r, n + 1), 3000);
-    else
-      setPay({
-        fail: "Payment timed out. If you were charged, paste your reference below.",
-      });
+    if (n < 100) setTimeout(() => poll(r, n + 1), 3000); else setPay({ fail: "Payment timed out. If you were charged, paste your reference below." });
   }
   async function simulate() {
     setSimErr("");
@@ -140,40 +127,9 @@ export default function Portal() {
     }
     setBusy(false);
   }
-  async function otp(v: string) {
-    try {
-      const d = await api(`/api/payments/${ref}/otp`, {
-        method: "POST",
-        body: JSON.stringify({ otp: v }),
-      });
-      setPay({ wait: { ...pay.wait, message: d.message, state: d.state } });
-    } catch (e: any) {
-      setPay({ fail: e.message });
-    }
-  }
-  async function check() {
-    try {
-      const s = await api(`/api/payments/${ref.trim()}`);
-      setLookup(s.voucher ? { s } : { msg: "Payment status: " + s.status });
-      if (s.voucher) setCode(s.voucher);
-    } catch {
-      setLookup({ msg: "Reference not found." });
-    }
-  }
-  async function redeem() {
-    try {
-      const d = await api("/api/vouchers/redeem", {
-        method: "POST",
-        body: JSON.stringify({ code }),
-      });
-      setRmsg({
-        ok: `${d.package} active until ${new Date(d.expires_at + "Z").toLocaleString()}.`,
-        sim: d.simulated,
-      });
-    } catch (e: any) {
-      setRmsg({ err: e.message });
-    }
-  }
+  async function otp(v: string) { try { const d = await api(`/api/payments/${ref}/otp`, { method: "POST", body: JSON.stringify({ otp: v }) }); setPay({ wait: { ...pay.wait, message: d.ok ? d.message : (d.message || "That code was not accepted.") + " Please check it and try again.", state: d.ok ? d.state : "send_otp" } }); } catch (e: any) { setPay({ fail: e.message }); } }
+  async function check() { try { const s = await api(`/api/payments/${ref.trim()}`); setLookup(s.voucher ? { s } : { msg: "Payment status: " + s.status }); if (s.voucher) setCode(s.voucher); } catch { setLookup({ msg: "Reference not found." }); } }
+  async function redeem() { try { const d = await api("/api/vouchers/redeem", { method: "POST", body: JSON.stringify({ code }) }); setRmsg({ ok: `${d.package} active until ${new Date(d.expires_at + "Z").toLocaleString()}.`, sim: d.simulated }); } catch (e: any) { setRmsg({ err: e.message }); } }
 
   return (
     <>
@@ -403,17 +359,6 @@ export default function Portal() {
 }
 function OtpBox({ onSubmit }: { onSubmit: (v: string) => void }) {
   const [v, setV] = useState("");
-  return (
-    <div className="mt-3 flex gap-2">
-      <input
-        className="field"
-        placeholder="Enter OTP"
-        value={v}
-        onChange={(e) => setV(e.target.value)}
-      />
-      <Btn sm onClick={() => onSubmit(v)}>
-        Submit
-      </Btn>
-    </div>
-  );
+  const go = () => { const c = v.replace(/\s/g, ""); if (c.length >= 3) onSubmit(c); };
+  return <div className="mt-3 flex gap-2"><input className="field" inputMode="numeric" autoComplete="one-time-code" placeholder="Enter the code" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} /><Btn sm onClick={go}>Submit</Btn></div>;
 }
