@@ -19,6 +19,10 @@ def base_mode():
     return env("PAYMENT_MODE", "sandbox").strip().lower()
 
 
+def router_mode():
+    return env("MIKROTIK_MODE", "simulator").strip().lower()
+
+
 def switch_enabled():
     return env("ALLOW_MODE_SWITCH").strip().lower() in ("1", "true", "yes")
 

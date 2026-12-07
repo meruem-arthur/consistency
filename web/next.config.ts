@@ -1,3 +1,8 @@
 import type { NextConfig } from "next";
-const config: NextConfig = { output: "export", images: { unoptimized: true } };
+import path from "path";
+const config: NextConfig = {
+  turbopack: { root: path.join(__dirname, "./") },
+  output: "export",
+  images: { unoptimized: true },
+};
 export default config;
